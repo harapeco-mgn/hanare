@@ -21,3 +21,6 @@ docs/images/
 
 # 禁止語リスト(語の一覧が場面を言い当てるため、手元と Secret にだけ置く)
 scripts/forbidden-words.txt
+
+# ブラウザ操作ツールの作業ログ
+.playwright-mcp/
