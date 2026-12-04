@@ -1,0 +1,49 @@
+name: automerge
+
+# CI が緑になったら自動でマージする(承認者は1人なので、人の確認が要るものだけここで外す)。
+# 自動マージの対象外:
+#   - Draft の PR
+#   - PR 本文の「要相談」にチェックが入っている、または「要相談」ラベルがある
+#   - 保護対象のファイル(下の PROTECTED の一覧)を触る PR
+# 実際のマージは GitHub が行う。ブランチ保護の必須チェックに `verify` を入れておくこと。
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited, labeled, unlabeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  enable:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      REPO: ${{ github.repository }}
+      PR_BODY: ${{ github.event.pull_request.body }}
+      PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+    steps:
+      - name: 自動マージの可否を判定して設定
+        run: |
+          set -euo pipefail
+
+          hold() {
+            echo "自動マージしない: $1"
+            gh pr merge "$PR" --repo "$REPO" --disable-auto || true
+            exit 0
+          }
+
+          if printf '%s' "$PR_BODY" | grep -qE '^\s*- \[[xX]\] 要相談'; then hold "PR 本文で『要相談』にチェック"; fi
+          case ",$PR_LABELS," in *,要相談,*) hold "『要相談』ラベル" ;; esac
+
+          PROTECTED='^(\.github/|CLAUDE\.md$|docs/design\.md$|docs/governance\.md$|terraform/|packages/rules/src/version\.ts$|vitest\.config\.ts$|tsconfig\.base\.json$|pnpm-workspace\.yaml$|\.prettierrc$|eslint\.config\.mjs$|scripts/check-harness\.mjs$)'
+          FILES=$(gh pr diff "$PR" --repo "$REPO" --name-only)
+          # .claude/knowledge/ は /retro の書き込み先なので自動マージの対象にする
+          HIT=$(printf '%s\n' "$FILES" | grep -vE '^\.claude/knowledge/' | grep -E "$PROTECTED|^\.claude/" || true)
+          if [ -n "$HIT" ]; then hold "保護対象を変更: $(printf '%s' "$HIT" | tr '\n' ' ')"; fi
+
+          gh pr merge "$PR" --repo "$REPO" --auto --squash
+          echo "自動マージを有効化(CI が緑になったらマージされる)"

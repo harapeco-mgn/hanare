@@ -1,0 +1,7 @@
+docs/prototype
+pnpm-lock.yaml
+coverage
+dist
+.dev-flow
+CLAUDE.md
+docs/design.md
