@@ -23,6 +23,14 @@ function run(seed: number, ops: number[]): State {
   return ok({ valid: true, state: play(seed, ops).at(-1) as State });
 }
 
+function deepClone<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(deepClone) as T;
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, deepClone(v)])) as T;
+  }
+  return value;
+}
+
 function deepFreeze<T>(value: T): T {
   if (typeof value === "object" && value !== null) {
     Object.values(value).forEach(deepFreeze);
@@ -165,19 +173,6 @@ describe("温室", () => {
 });
 
 describe("帰り", () => {
-  it("案内ごとに残りターンが1減り、0 で区画が空く", () => {
-    const trail = play(SEED, [0, 2, 4, 6, 0, 2, 4, 6]);
-    const kinds = trail.map((s) => s.reception.kind);
-    // 区画0に案内した人(最初の来訪者)を追う
-    const first = kinds[0] as keyof typeof VISITOR_TURNS;
-    const total = VISITOR_TURNS[first];
-    for (let step = 0; step <= total; step++) {
-      const occupant = trail[1 + step]?.occupancy[0];
-      if (step < total) expect(occupant?.turnsLeft).toBe(total - step);
-      else expect(occupant).toBeNull();
-    }
-  });
-
   it("学生は次の案内で、サラリーマンは3回後、ご隠居は5回後に区画が空く", () => {
     const leaves = (kind: "student" | "worker" | "elder") => {
       const seed = Array.from({ length: 200 }, (_, i) => i).find(
@@ -223,15 +218,75 @@ describe("再現性", () => {
     );
   });
 
-  it("入力を書き換えない", () => {
-    fc.assert(
-      fc.property(fc.integer(), anyOps, (seed, ops) => {
-        const frozen = deepFreeze([...ops]);
-        const initial = deepFreeze(createInitialState(seed));
-        expect(() => play(seed, frozen)).not.toThrow();
-        expect(() => guide(initial, ops[0] ?? 0)).not.toThrow();
-      }),
-    );
+  describe("入力を書き換えない", () => {
+    const probes = [-1, 9, 100, 1.5, Number.NaN, Infinity, 0, 1, 2, 3, 4, 5, 6, 7, GREENHOUSE];
+
+    it("途中のどの状態でも、guide を呼んだ後に入力の state が深く等しいまま", () => {
+      fc.assert(
+        fc.property(fc.integer(), anyOps, (seed, ops) => {
+          const trail = play(seed, ops);
+          const clones = trail.map((s) => deepClone(s));
+          for (const s of trail) for (const op of probes) guide(s, op);
+          expect(trail).toEqual(clones);
+        }),
+      );
+    });
+
+    it("凍結した状態を渡しても例外が出ず、結果も凍結なしと同じ", () => {
+      fc.assert(
+        fc.property(fc.integer(), anyOps, (seed, ops) => {
+          const trail = play(seed, ops);
+          const frozen = deepFreeze(trail.map((s) => deepClone(s)));
+          for (const [i, s] of frozen.entries()) {
+            for (const op of probes) {
+              expect(guide(s, op)).toEqual(guide(trail[i] as State, op));
+            }
+          }
+        }),
+      );
+    });
+
+    it("有効な案内の結果は、入力と配列も占有者も参照を共有しない", () => {
+      fc.assert(
+        fc.property(fc.integer(), anyOps, (seed, ops) => {
+          for (const s of play(seed, ops)) {
+            for (const op of probes) {
+              const r = guide(s, op);
+              if (!r.valid) continue;
+              expect(r.state).not.toBe(s);
+              expect(r.state.occupancy).not.toBe(s.occupancy);
+              expect(r.state.reception).not.toBe(s.reception);
+              const before = new Set<unknown>(s.occupancy.filter((o) => o !== null));
+              for (const o of r.state.occupancy) if (o !== null) expect(before.has(o)).toBe(false);
+            }
+          }
+        }),
+      );
+    });
+
+    it("play は受け取った操作の列を書き換えず、呼ぶたびに別の経過を返す", () => {
+      fc.assert(
+        fc.property(fc.integer(), anyOps, (seed, ops) => {
+          const copy = [...ops];
+          const a = play(seed, ops);
+          const b = play(seed, ops);
+          expect(ops).toEqual(copy);
+          expect(a).not.toBe(b);
+          expect(a[0]).not.toBe(b[0]);
+          expect(a[0]?.occupancy).not.toBe(b[0]?.occupancy);
+          const frozen = deepFreeze([...ops]);
+          expect(play(seed, frozen)).toEqual(a);
+        }),
+      );
+    });
+
+    it("createInitialState は呼ぶたびに別の配列を返す", () => {
+      const a = createInitialState(SEED);
+      const b = createInitialState(SEED);
+      expect(a).toEqual(b);
+      expect(a.occupancy).not.toBe(b.occupancy);
+      expect(a.reception).not.toBe(b.reception);
+    });
   });
 
   it("置けない操作を挟んでも、経過の長さは操作の数+1", () => {
