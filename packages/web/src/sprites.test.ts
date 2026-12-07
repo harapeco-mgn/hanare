@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { VISITOR_KINDS } from "@hanare/rules";
+import { Canvas, fromRows, toRgba, type Sprite } from "./sprite";
+import { sprites } from "./sprites";
+
+const all: [string, Sprite][] = [
+  ...VISITOR_KINDS.map((k): [string, Sprite] => [`横向き ${k}`, sprites.side[k]]),
+  ...VISITOR_KINDS.map((k): [string, Sprite] => [`正面 ${k}`, sprites.front[k]]),
+  ["吹き出し", sprites.bubble],
+  ["チューリップ", sprites.flowers.tulip],
+  ["たんぽぽ", sprites.flowers.dandelion],
+  ["コスモス", sprites.flowers.cosmos],
+  ["ひまわり", sprites.flowers.sunflower],
+  ["手前の草", sprites.grass],
+  ["温室", sprites.greenhouse],
+  ["温室の手前", sprites.greenhouseFront],
+  ["受付の台", sprites.counter],
+];
+
+describe("ドット絵", () => {
+  it.each(all)("%s:寸法どおりの画素数で、パレットの範囲外の値が無い", (_name, s) => {
+    expect(s.pixels).toHaveLength(s.width * s.height);
+    for (const p of s.pixels) {
+      expect(Number.isInteger(p)).toBe(true);
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(p).toBeLessThan(s.palette.length);
+    }
+    expect(s.palette[0]).toBeNull();
+    for (const color of s.palette.slice(1)) expect(color).toMatch(/^#[0-9a-f]{6}$/);
+    expect(s.pixels.some((p) => p !== 0)).toBe(true);
+  });
+
+  it("人は32×32(横向き6種と正面6種)", () => {
+    for (const k of VISITOR_KINDS) {
+      expect([sprites.side[k].width, sprites.side[k].height]).toEqual([32, 32]);
+      expect([sprites.front[k].width, sprites.front[k].height]).toEqual([32, 32]);
+    }
+  });
+
+  it("来訪者6種の横向きの姿は、互いにピクセルが違う", () => {
+    for (let i = 0; i < 6; i++) {
+      for (let j = i + 1; j < 6; j++) {
+        const a = sprites.side[VISITOR_KINDS[i] as (typeof VISITOR_KINDS)[number]];
+        const b = sprites.side[VISITOR_KINDS[j] as (typeof VISITOR_KINDS)[number]];
+        expect(a.pixels).not.toEqual(b.pixels);
+      }
+    }
+  });
+
+  it("正面の姿は、横向きと違う", () => {
+    for (const k of VISITOR_KINDS)
+      expect(sprites.front[k].pixels).not.toEqual(sprites.side[k].pixels);
+  });
+
+  it("花4種と、温室と、受付の台とかごがある。温室は32×48", () => {
+    expect(new Set(Object.values(sprites.flowers).map((f) => f.pixels.join())).size).toBe(4);
+    expect([sprites.greenhouse.width, sprites.greenhouse.height]).toEqual([32, 48]);
+    expect(sprites.counter.width).toBeGreaterThan(32);
+  });
+
+  it("足元の高さには、手前の草が人の下半分を隠すだけの背丈がある", () => {
+    expect(sprites.grass.width).toBe(32);
+    // 草のいちばん上の行は、どの列でも途切れず、下の端まで草が続く
+    for (let x = 0; x < 32; x++) {
+      expect(sprites.grass.pixels[13 * 32 + x]).not.toBe(0);
+    }
+  });
+});
+
+describe("変換", () => {
+  it("パレットの色が RGBA になり、透明は 0 のまま", () => {
+    const s = fromRows(
+      ["a.", ".1"],
+      [
+        null,
+        "#ff0000",
+        "#000000",
+        "#000000",
+        "#000000",
+        "#000000",
+        "#000000",
+        "#000000",
+        "#000000",
+        "#000000",
+        "#00ff80",
+      ],
+    );
+    expect([...toRgba(s)]).toEqual([0, 255, 128, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255]);
+  });
+
+  it("範囲外の番号は透明にする", () => {
+    const s: Sprite = { width: 1, height: 1, palette: [null, "#ffffff"], pixels: [5] };
+    expect([...toRgba(s)]).toEqual([0, 0, 0, 0]);
+  });
+
+  it("空の行の並びは幅0", () => {
+    expect(fromRows([], [null]).width).toBe(0);
+  });
+
+  it("描き手は、後から描いたものが上に重なり、はみ出しは切り捨てる", () => {
+    const c = new Canvas(3, 2).rect(0, 0, 2, 2, 1).rect(1, 0, 5, 1, 2).rect(-1, 1, 2, 5, 3);
+    expect(c.done([null, "#111111", "#222222", "#333333"]).pixels).toEqual([1, 2, 2, 3, 1, 0]);
+  });
+});
