@@ -24,6 +24,5 @@ provider "aws" {
 module "frontend" {
   source      = "../../modules/frontend"
   bucket_name = var.bucket_name
-  aws_region  = var.aws_region
   tags        = var.tags
 }

@@ -7,6 +7,8 @@ declare module "node:child_process" {
   ): { status: number | null; stdout: string; stderr: string };
 }
 declare module "node:fs" {
+  export function copyFileSync(src: string, dest: string): void;
+  export function mkdirSync(path: string, options?: { recursive: boolean }): void;
   export function chmodSync(path: string, mode: number): void;
   export function existsSync(path: string): boolean;
   export function mkdtempSync(prefix: string): string;

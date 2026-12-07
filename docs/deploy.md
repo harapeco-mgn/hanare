@@ -121,7 +121,7 @@ terraform apply -var bucket_name=<tfstate 用バケット名> -var aws_region=<�
 - `aws_cloudfront_distribution`: `default_root_object = "index.html"`、https へリダイレクト、AWS マネージドのキャッシュポリシー(`Managed-CachingOptimized`)、圧縮 on、既定の証明書。後から `/api/*` の origin と動作を足せる形(コメントで場所を示してある)。
 - `aws_s3_bucket_policy`: `cloudfront.amazonaws.com` に `s3:GetObject` を許し、Condition は `AWS:SourceArn` = この配信の ARN
 
-変数は `bucket_name` / `aws_region` / `tags`。出力は `bucket_name` / `distribution_id` / `domain_name`。
+変数は `bucket_name` / `tags`。出力は `bucket_name` / `distribution_id` / `domain_name`。
 
 作らないもの: ログ、WAF、独自ドメイン、Route 53、ACM、CloudWatch Logs。
 
@@ -156,11 +156,13 @@ scripts/deploy-web.sh --dry-run <画面用バケット名> <配信ID>   # 先に
 BUCKET=<画面用バケット名> DIST_ID=<配信ID> scripts/deploy-web.sh
 ```
 
-引数でも環境変数でも渡せる(引数が優先)。どちらかが未設定なら、何も実行せず終了する。やることは次の順:
+引数でも環境変数でも渡せる(引数が優先)。どちらかが未設定なら、何も実行せず終了する。実行前に必ず `宛先: <バケット> / <配信ID>` を表示する(`--dry-run` でも同じ)。**前に使った `BUCKET` / `DIST_ID` が環境変数に残っていないか、先にこの表示で確認する**(確認の入力は求めない。自動化で使えなくなるため)。やることは次の順:
 
 1. `pnpm --filter @hanare/web build`
 2. `aws s3 sync packages/web/dist s3://<バケット> --delete`
 3. `aws cloudfront create-invalidation --distribution-id <配信ID> --paths "/*"`
+
+ビルド後に `packages/web/dist/index.html` が無ければ、`aws` を呼ばずに非0で終わる(空の `dist` で `--delete` して全消しするのを防ぐ)。`--dry-run` はビルドしないので、この確認も飛ばす。
 
 `--delete` で、バケットにあって `dist` に無いファイルは消える。宛先を間違えないよう、必ず先に `--dry-run` を見る。
 
@@ -188,6 +190,14 @@ grep -nE '(src|href)="/' packages/web/dist/index.html   # 何も出なければ 
 - `use_lockfile` が使える Terraform の版。
 - ここに載せた Terraform は、`terraform fmt` / `init -backend=false` / `validate` までは通した。`plan` / `apply` は未実行(認証情報が要るため)。AWS プロバイダの版指定(`~> 6.0`)も、人が実環境で確かめる。
 - `.terraform.lock.hcl` はコミットしていない。最初の `terraform init` 後に、人が生成して扱いを決める。
+
+## 人の対応・割り切り(この ISSUE では扱わない)
+
+- AWS Budgets は Terraform 化しない。人がコンソールで作る。
+- tfstate 用バケットはバージョニングで古い版が溜まり続ける。期限切れ(ライフサイクル)の設定は後続。
+- 後続の ISSUE または人の対応: TLS を強制するバケットポリシー、セキュリティヘッダ(レスポンスヘッダポリシー)、IAM の最小権限、`*.tfvars` の `.gitignore`。
+- `.terraform.lock.hcl` をコミットするかどうかは人が決める。
+- 独自ドメインなしの CloudFront(既定の証明書)は、TLS の最低版を指定できない。
 
 ## 後続(別の ISSUE)
 
