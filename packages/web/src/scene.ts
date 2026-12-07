@@ -87,20 +87,39 @@ function drawBadge(painter: Painter, badge: Badge, x: number, y: number): void {
   if (badge.lower !== null) painter.text(badge.lower, x, y + 10, LOWER);
 }
 
-/** 区画8つと温室。区画ごとに、地面 → 奥の花 → 人 → 手前の花の順。吹き出しと頭上の表示は最後。 */
-export function renderScene(painter: Painter, view: View): void {
+/** 暗転の色(紫がかった灰。青系にしない)。濃さだけが変わる。 */
+function veil(darkness: number): string {
+  return `rgba(30, 22, 30, ${darkness})`;
+}
+
+/** 画面全体を一様に覆う。濃さ 0 のときは何も描かない。 */
+function drawVeil(painter: Painter, w: number, h: number, darkness: number): void {
+  if (darkness > 0) painter.polygon(rectPoints(0, 0, w, h), veil(darkness));
+}
+
+/** 人のいない花畑(タイトルの背景)。 */
+export function renderField(painter: Painter, slots: readonly SlotView[]): void {
   painter.polygon(rectPoints(0, 0, SCENE_W, SCENE_H), SCENE_BG);
-  for (const slot of view.slots) drawSlot(painter, slot);
+  for (const slot of slots) drawSlot(painter, slot);
+}
+
+/**
+ * 区画8つと温室。区画ごとに、地面 → 奥の花 → 人 → 手前の花の順。吹き出しと頭上の表示は最後。
+ * 暗転の濃さが 0 より大きいとき、最後に画面全体を覆う。
+ */
+export function renderScene(painter: Painter, view: View, darkness = 0): void {
+  renderField(painter, view.slots);
   for (const slot of view.slots) {
     if (slot.turned) painter.sprite(sprites.bubble, centerX(slot.slot) - 10, SLOT_TOP - 1);
   }
   for (const slot of view.slots) {
     if (slot.badge !== null) drawBadge(painter, slot.badge, centerX(slot.slot), 28);
   }
+  drawVeil(painter, SCENE_W, SCENE_H, darkness);
 }
 
 /** 受付の人、次に来る3人、制限時間。 */
-export function renderHud(painter: Painter, view: View): void {
+export function renderHud(painter: Painter, view: View, darkness = 0): void {
   painter.polygon(rectPoints(0, 0, HUD_W, HUD_H), HUD_BG);
   const label: TextStyle = { size: 7, color: INK, align: "left" };
   painter.text(texts.receptionLabel, 4, 6, label);
@@ -115,4 +134,5 @@ export function renderHud(painter: Painter, view: View): void {
   painter.polygon(rectPoints(4, 64, 152, 5), "#c3d4a0");
   const filled = Math.round(152 * view.timeFraction);
   if (filled > 0) painter.polygon(rectPoints(4, 64, filled, 5), INK);
+  drawVeil(painter, HUD_W, HUD_H, darkness);
 }

@@ -46,4 +46,47 @@ describe("ソースの走査", () => {
       expect(code, path).not.toMatch(/\beval\s*\(/);
     }
   });
+
+  it("保存先(localStorage)に触れるのは dom/ だけで、値をログに出さない", () => {
+    const users = sources
+      .filter(([, text]) => /localStorage/.test(withoutComments(text)))
+      .map(([path]) => path);
+    expect(users).toEqual(["./dom/storage.ts"]);
+    expect(sources.map(([p]) => p)).toContain("./best.ts");
+  });
+
+  it("dom/ 以外は window・document に触れない", () => {
+    for (const [path, text] of sources) {
+      if (path.startsWith("./dom/")) continue;
+      expect(withoutComments(text), path).not.toMatch(/\b(window|document)\b/);
+    }
+  });
+
+  it("配置は区画の数と温室の番号を rules から取り、自分で定義しない", () => {
+    const layout = sources.find(([p]) => p === "./layout.ts")?.[1] ?? "";
+    expect(layout).toMatch(/from "@hanare\/rules"/);
+    expect(layout).not.toMatch(/(const|let)\s+(SLOT_COUNT|GREENHOUSE)\b/);
+  });
+});
+
+const html = (
+  import.meta.glob("../index.html", { query: "?raw", import: "default", eager: true }) as Record<
+    string,
+    string
+  >
+)["../index.html"];
+
+describe("index.html の走査", () => {
+  it("存在し、避ける言葉を含まない", () => {
+    expect(html).toBeTruthy();
+    for (const word of ["隣", "水", "しずく"]) expect(html).not.toContain(word);
+  });
+
+  it("「はじめる」「もう一度」は実際の button で、結果とタイトルは固定の覆い", () => {
+    expect(html).toMatch(/<button id="start" type="button"/);
+    expect(html).toMatch(/<button id="again" type="button"/);
+    expect(html).toMatch(/\.overlay \{[^}]*position: fixed/);
+    expect(html).toMatch(/id="result"[^>]*role="status"/);
+    expect(html).toMatch(/<ruby>[\s\S]*<rt id="title-ruby">/);
+  });
 });

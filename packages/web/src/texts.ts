@@ -15,6 +15,13 @@ export const texts = {
   endExhausted: "苦情",
   served: (n: number): string => `摘み終えた人 ${n}人`,
   again: "もう一度",
+  bodyTimeout: "待ちくたびれて帰ってしまった",
+  bodyExhausted: "みんな帰ってしまった",
+  best: (n: number): string => `ベスト ${n}人`,
+  bestUpdated: "ベスト更新",
+  titleRuby: "はなればなれ",
+  titleSub: "〜男たちの暗黙の了解〜",
+  start: "はじめる",
 };
 
 /** テストが全文字列を集めるための一覧(関数は代表の数で呼ぶ)。 */
