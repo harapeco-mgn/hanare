@@ -46,7 +46,12 @@ function classify(
  * 案内した人以外の全員を1ターン進める。残りターン型は1減らして 0 になれば空け、
  * 確率型は rand(種, 案内前のターン, 1000 + 番号) が確率より小さければ空ける。
  */
-function ageOccupancy(occupancy: Occupancy, place: number, seed: number, turn: number): Occupancy {
+export function ageOccupancy(
+  occupancy: Occupancy,
+  place: number,
+  seed: number,
+  turn: number,
+): Occupancy {
   return occupancy.map((o, i) => {
     if (o === null || i === place) return o;
     if (o.turnsLeft === null) {
@@ -78,15 +83,23 @@ export function guide(state: State, place: Guide): GuideResult {
     i === place ? { kind: newKind, turnsLeft: VISITOR_TURNS[newKind] } : o,
   );
   const turnedSlot = immediate[0] ?? chance.find((n) => occupancy[n] !== null);
-  const turn = state.turn + 1;
+  const guided = state.guided + 1;
   return {
     valid: true,
     state: {
       seed: state.seed,
-      turn,
+      turn: state.turn + 1,
       occupancy,
-      reception: visitorAt(state.seed, turn),
-      ended: turnedSlot === undefined ? null : { turnedSlot },
+      reception: visitorAt(state.seed, guided),
+      ended: turnedSlot === undefined ? null : { reason: "turned", turnedSlot },
+      waitsLeft: state.waitsLeft,
+      guided,
+      served: state.served + countLeft(state.occupancy, aged),
     },
   };
+}
+
+/** 減算の前後を比べて、帰った(空いた)人の数を数える。 */
+export function countLeft(before: Occupancy, after: Occupancy): number {
+  return before.filter((o, i) => o !== null && after[i] === null).length;
 }

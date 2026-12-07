@@ -107,15 +107,15 @@ describe("案内の基本", () => {
 
 describe("隣り合い", () => {
   it("使用中の人の左右どちらでも、振り向かれて終わる", () => {
-    expect(twoWorkers(3, 2).ended).toEqual({ turnedSlot: 3 });
-    expect(twoWorkers(3, 4).ended).toEqual({ turnedSlot: 3 });
+    expect(twoWorkers(3, 2).ended).toEqual({ reason: "turned", turnedSlot: 3 });
+    expect(twoWorkers(3, 4).ended).toEqual({ reason: "turned", turnedSlot: 3 });
   });
 
   it("端の区画でも範囲外を見ずに判定できる", () => {
-    expect(twoWorkers(0, 1).ended).toEqual({ turnedSlot: 0 });
-    expect(twoWorkers(7, 6).ended).toEqual({ turnedSlot: 7 });
-    expect(twoWorkers(1, 0).ended).toEqual({ turnedSlot: 1 });
-    expect(twoWorkers(6, 7).ended).toEqual({ turnedSlot: 6 });
+    expect(twoWorkers(0, 1).ended).toEqual({ reason: "turned", turnedSlot: 0 });
+    expect(twoWorkers(7, 6).ended).toEqual({ reason: "turned", turnedSlot: 7 });
+    expect(twoWorkers(1, 0).ended).toEqual({ reason: "turned", turnedSlot: 1 });
+    expect(twoWorkers(6, 7).ended).toEqual({ reason: "turned", turnedSlot: 6 });
   });
 
   it("隣が空いていれば終わらない", () => {
@@ -128,7 +128,7 @@ describe("隣り合い", () => {
     const occupancy = base.occupancy.map((o, i) =>
       i === 2 || i === 4 ? { kind: "elder" as const, turnsLeft: 5 } : o,
     );
-    expect(ok(guide({ ...base, occupancy }, 3)).ended).toEqual({ turnedSlot: 2 });
+    expect(ok(guide({ ...base, occupancy }, 3)).ended).toEqual({ reason: "turned", turnedSlot: 2 });
   });
 
   it("距離1は終わり、距離2以上は終わらない", () => {
@@ -140,7 +140,7 @@ describe("隣り合い", () => {
         (seed, a, b) => {
           fc.pre(a !== b);
           const ended = twoWorkers(a, b, seed).ended;
-          if (Math.abs(a - b) === 1) expect(ended).toEqual({ turnedSlot: a });
+          if (Math.abs(a - b) === 1) expect(ended).toEqual({ reason: "turned", turnedSlot: a });
           else expect(ended).toBeNull();
         },
       ),
@@ -150,7 +150,7 @@ describe("隣り合い", () => {
 
 describe("向かっている途中", () => {
   it("案内した直後の人も使用中として扱う", () => {
-    expect(twoWorkers(3, 4).ended).toEqual({ turnedSlot: 3 });
+    expect(twoWorkers(3, 4).ended).toEqual({ reason: "turned", turnedSlot: 3 });
     expect(twoWorkers(3, 5).ended).toBeNull();
   });
 });
@@ -354,6 +354,9 @@ describe("6種を含む不変条件", () => {
     occupancy: fc.array(occupantArb, { minLength: 9, maxLength: 9 }),
     reception: fc.record({ kind: fc.constantFrom<VisitorKind>(...VISITOR_KINDS) }),
     ended: fc.constant(null),
+    waitsLeft: fc.constant(3),
+    guided: fc.integer({ min: 0, max: 60 }),
+    served: fc.constant(0),
   });
   const placeArb = fc.oneof(fc.integer({ min: 0, max: 8 }), fc.integer({ min: -3, max: 12 }));
 
@@ -392,14 +395,14 @@ describe("6種を含む不変条件", () => {
     fc.assert(
       fc.property(fc.integer(), fc.oneof(anyOps, longOps), (seed, ops) => {
         for (const s of play(seed, ops)) {
-          if (s.ended) expect(s.occupancy[s.ended.turnedSlot]).not.toBeNull();
+          if (s.ended?.reason === "turned") expect(s.occupancy[s.ended.turnedSlot]).not.toBeNull();
         }
       }),
     );
     fc.assert(
       fc.property(stateArb, placeArb, (s, p) => {
         const r = guide(s, p);
-        if (r.valid && r.state.ended) {
+        if (r.valid && r.state.ended?.reason === "turned") {
           expect(r.state.occupancy[r.state.ended.turnedSlot]).not.toBeNull();
           expect(r.state.ended.turnedSlot).toBeLessThan(8);
         }
