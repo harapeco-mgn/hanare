@@ -31,6 +31,9 @@ function build(
     occupancy: Array.from({ length: 9 }, (_, i) => placed[i] ?? null),
     reception: { kind: reception },
     ended: null,
+    waitsLeft: 3,
+    guided: turn,
+    served: 0,
   };
 }
 
@@ -87,17 +90,19 @@ describe("入れ違い", () => {
 
   it("あと2の隣は即終了(境界は1と2)で、減算後は1になる", () => {
     const l = ok(guide(build({ 2: left(2) }, "worker"), 3));
-    expect(l.ended).toEqual({ turnedSlot: 2 });
+    expect(l.ended).toEqual({ reason: "turned", turnedSlot: 2 });
     expect(l.occupancy[2]).toEqual({ kind: "elder", turnsLeft: 1 });
     const r = ok(guide(build({ 4: left(2) }, "worker"), 3));
-    expect(r.ended).toEqual({ turnedSlot: 4 });
+    expect(r.ended).toEqual({ reason: "turned", turnedSlot: 4 });
   });
 
   it("あと1とあと3が両側にいれば、あと3の側が振り向く", () => {
     expect(ok(guide(build({ 2: left(1), 4: left(3) }, "worker"), 3)).ended).toEqual({
+      reason: "turned",
       turnedSlot: 4,
     });
     expect(ok(guide(build({ 2: left(3), 4: left(1) }, "worker"), 3)).ended).toEqual({
+      reason: "turned",
       turnedSlot: 2,
     });
   });
@@ -148,15 +153,20 @@ describe("お花見帰り同士", () => {
   it("お花見帰りの隣へ別の種類を案内すると即終了", () => {
     const h: Occupant = { kind: "hanami", turnsLeft: 4 };
     for (const kind of ["student", "worker", "elder", "phone", "scroll"] as const) {
-      expect(ok(guide(build({ 2: h }, kind), 3)).ended).toEqual({ turnedSlot: 2 });
+      expect(ok(guide(build({ 2: h }, kind), 3)).ended).toEqual({
+        reason: "turned",
+        turnedSlot: 2,
+      });
     }
   });
 
   it("別の種類の隣へお花見帰りを案内すると即終了", () => {
     expect(ok(guide(build({ 2: left(3, "worker") }, "hanami"), 3)).ended).toEqual({
+      reason: "turned",
       turnedSlot: 2,
     });
     expect(ok(guide(build({ 4: left(5, "elder") }, "hanami"), 3)).ended).toEqual({
+      reason: "turned",
       turnedSlot: 4,
     });
   });
@@ -181,7 +191,7 @@ describe("神頼み", () => {
         expect(s.ended).toBeNull();
         expect(s.occupancy[2]).toBeNull();
       } else {
-        expect(s.ended).toEqual({ turnedSlot: 2 });
+        expect(s.ended).toEqual({ reason: "turned", turnedSlot: 2 });
         expect(s.occupancy[2]).toEqual(person);
       }
     }
@@ -207,13 +217,13 @@ describe("神頼み", () => {
   it("終了した案内でも、全員の減算と確率判定をする", () => {
     // 区画2: あと3の人(即終了)、区画6: 電話中(種 20 のターン0の判定値 0.4638… で残る)、区画0: あと1
     const s = ok(guide(build({ 0: left(1), 2: left(3), 6: phone }, "worker", 20), 3));
-    expect(s.ended).toEqual({ turnedSlot: 2 });
+    expect(s.ended).toEqual({ reason: "turned", turnedSlot: 2 });
     expect(s.occupancy[0]).toBeNull();
     expect(s.occupancy[2]).toEqual({ kind: "elder", turnsLeft: 2 });
     expect(s.occupancy[6]).toEqual(phone);
     // 種 2 のターン0の区画6の判定値は 0.337…(電話中は帰る側。終了していても帰る)
     const gone = ok(guide(build({ 2: left(3), 6: phone }, "worker", 2), 3));
-    expect(gone.ended).toEqual({ turnedSlot: 2 });
+    expect(gone.ended).toEqual({ reason: "turned", turnedSlot: 2 });
     expect(rand(2, 0, 1006)).toBeCloseTo(0.3372126277536154, 12);
     expect(gone.occupancy[6]).toBeNull();
   });
@@ -227,14 +237,17 @@ describe("乱数の割り当て", () => {
     expect(more.ended).toBeNull();
     expect(more.occupancy[4]).toBeNull();
     const stay = ok(guide(build({ 4: phone, 6: scroll, 0: phone }, "student", 1), 3));
-    expect(stay.ended).toEqual({ turnedSlot: 4 });
+    expect(stay.ended).toEqual({ reason: "turned", turnedSlot: 4 });
   });
 
   it("ターンが変わると判定値が変わる(種 4 の区画4: ターン0は帰り、ターン1は残る)", () => {
     expect(rand(4, 0, 1004)).toBeCloseTo(0.08215487189590931, 12);
     expect(rand(4, 1, 1004)).toBeCloseTo(0.35254026181064546, 12);
     expect(ok(guide(build({ 4: phone }, "student", 4, 0), 3)).ended).toBeNull();
-    expect(ok(guide(build({ 4: phone }, "student", 4, 1), 3)).ended).toEqual({ turnedSlot: 4 });
+    expect(ok(guide(build({ 4: phone }, "student", 4, 1), 3)).ended).toEqual({
+      reason: "turned",
+      turnedSlot: 4,
+    });
   });
 
   it("隣でない区画の確率型も、毎ターン判定される(種 3 の区画6: ターン5は帰り、ターン6は残る)", () => {
@@ -272,12 +285,14 @@ describe("組み合わせの順序", () => {
     // 種 20: 区画4の判定値は 0.219…(電話中は帰る側)、種 1: 区画4は 0.518…(残る側)
     for (const seed of [20, 1]) {
       expect(ok(guide(build({ 2: left(3), 4: phone }, "worker", seed), 3)).ended).toEqual({
+        reason: "turned",
         turnedSlot: 2,
       });
     }
     for (const seed of [20, 1]) {
       // 左側を電話中にして右側を即終了にする(左優先で神頼みが選ばれないこと)
       expect(ok(guide(build({ 2: phone, 4: left(3) }, "worker", seed), 3)).ended).toEqual({
+        reason: "turned",
         turnedSlot: 4,
       });
     }
@@ -287,15 +302,15 @@ describe("組み合わせの順序", () => {
     // 区画2=電話中(0.35)、区画4=スマホ(0.2)。値は Python の独立な再実装で作った。
     const pick = (seed: number) =>
       ok(guide(build({ 2: phone, 4: scroll }, "worker", seed), 3)).ended;
-    expect(pick(3)).toEqual({ turnedSlot: 2 }); // 2: 0.573… 4: 0.777…  両方残る
-    expect(pick(4)).toEqual({ turnedSlot: 2 }); // 2: 0.661… 4: 0.082…  左だけ残る
-    expect(pick(1)).toEqual({ turnedSlot: 4 }); // 2: 0.089… 4: 0.518…  右だけ残る
+    expect(pick(3)).toEqual({ reason: "turned", turnedSlot: 2 }); // 2: 0.573… 4: 0.777…  両方残る
+    expect(pick(4)).toEqual({ reason: "turned", turnedSlot: 2 }); // 2: 0.661… 4: 0.082…  左だけ残る
+    expect(pick(1)).toEqual({ reason: "turned", turnedSlot: 4 }); // 2: 0.089… 4: 0.518…  右だけ残る
     expect(pick(13)).toBeNull(); // 両方帰る
   });
 
   it("あと1と確率型が両側にいれば、神頼みだけが判定される", () => {
     const stay = ok(guide(build({ 2: left(1), 4: phone }, "worker", 1), 3));
-    expect(stay.ended).toEqual({ turnedSlot: 4 });
+    expect(stay.ended).toEqual({ reason: "turned", turnedSlot: 4 });
     expect(stay.occupancy[2]).toBeNull();
     const leave = ok(guide(build({ 2: left(1), 4: phone }, "worker", 4), 3));
     expect(leave.ended).toBeNull();
@@ -305,11 +320,12 @@ describe("組み合わせの順序", () => {
   it("お花見帰りを、お花見帰りとスマホの人の間へ案内すると、神頼みはスマホの人にだけかかる", () => {
     const hanami: Occupant = { kind: "hanami", turnsLeft: 4 };
     const stay = ok(guide(build({ 2: hanami, 4: scroll }, "hanami", 1), 3));
-    expect(stay.ended).toEqual({ turnedSlot: 4 }); // 区画4の判定値 0.518…(0.2 以上)
+    expect(stay.ended).toEqual({ reason: "turned", turnedSlot: 4 }); // 区画4の判定値 0.518…(0.2 以上)
     const leave = ok(guide(build({ 2: hanami, 4: scroll }, "hanami", 4), 3));
     expect(leave.ended).toBeNull(); // 0.082…(0.2 未満)
     // 左右を入れ替えても同じ(区画2の判定値は種 1 で 0.089…、種 3 で 0.573…)
     expect(ok(guide(build({ 2: scroll, 4: hanami }, "hanami", 3), 3)).ended).toEqual({
+      reason: "turned",
       turnedSlot: 2,
     });
     expect(ok(guide(build({ 2: scroll, 4: hanami }, "hanami", 1), 3)).ended).toBeNull();
@@ -318,6 +334,7 @@ describe("組み合わせの順序", () => {
   it("お花見帰りの隣に確率型でなく別の種類がいれば、その人が即終了", () => {
     const hanami: Occupant = { kind: "hanami", turnsLeft: 4 };
     expect(ok(guide(build({ 2: hanami, 4: left(3) }, "hanami", 1), 3)).ended).toEqual({
+      reason: "turned",
       turnedSlot: 4,
     });
   });

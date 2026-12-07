@@ -2,8 +2,12 @@ export { RULE_VERSION } from "./version";
 export { guide } from "./guide";
 export { neighborsOf } from "./neighbors";
 export { play } from "./play";
+export { step } from "./step";
+export { timeLimitMs } from "./timeLimit";
+export { verifyRecord } from "./verify";
+export type { RejectReason, VerifyResult } from "./verify";
 export { RAND_BAND, rand } from "./rand";
-export { createInitialState, visitorAt } from "./state";
+export { createInitialState, upcoming, visitorAt } from "./state";
 export {
   GREENHOUSE,
   PLACE_COUNT,
@@ -11,14 +15,17 @@ export {
   VISITOR_CHANCE,
   VISITOR_KINDS,
   VISITOR_TURNS,
+  WAIT_LIMIT,
 } from "./types";
 export type {
+  EndReason,
   Ended,
   Guide,
   GuideResult,
   InvalidReason,
   Occupancy,
   Occupant,
+  Op,
   State,
   Visitor,
   VisitorKind,

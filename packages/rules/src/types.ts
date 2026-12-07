@@ -53,23 +53,39 @@ export interface Occupant {
 /** 0〜7 が区画、8 が温室。空きは null。 */
 export type Occupancy = readonly (Occupant | null)[];
 
-/** 振り向かれて終わった状態。振り向いた人のいる区画の番号を持つ。 */
-export interface Ended {
-  readonly turnedSlot: number;
-}
+/** 終わりの理由。1つの操作が立てる理由は1つ。 */
+export type Ended =
+  | { readonly reason: "turned"; readonly turnedSlot: number }
+  | { readonly reason: "timeout" }
+  | { readonly reason: "exhausted" };
+
+export type EndReason = Ended["reason"];
+
+/** 待たせるを使える回数(通算)。 */
+export const WAIT_LIMIT = 3;
 
 export interface State {
   readonly seed: number;
+  /** 進んだ回数。案内と、待たせるの1・2回目で進む。 */
   readonly turn: number;
   readonly occupancy: Occupancy;
   readonly reception: Visitor;
   readonly ended: Ended | null;
+  /** 待たせるの残り回数(0〜3)。 */
+  readonly waitsLeft: number;
+  /** 案内した人数(通し番号)。受付の人と抽選の段階はこれで決まる。 */
+  readonly guided: number;
+  /** 帰った人の数(点数)。 */
+  readonly served: number;
 }
 
-/** 操作: 案内する先(0〜8)。 */
+/** 案内する先(0〜8)。 */
 export type Guide = number;
 
-export type InvalidReason = "out-of-range" | "occupied" | "ended";
+/** 操作: 0〜7 が区画、8 が温室、"w" が待たせる、"t" が時間切れ。 */
+export type Op = Guide | "w" | "t";
+
+export type InvalidReason = "out-of-range" | "occupied" | "ended" | "bad-op";
 
 export type GuideResult =
   | { readonly valid: true; readonly state: State }
