@@ -19,7 +19,8 @@
 - 作業用の IAM ユーザーまたはロールを用意する(ルートの鍵は使わない)。
 - リージョンを決める。
 - AWS Budgets に月予算を作り、超えそうならメールで知らせる設定にする。
-- CloudFront の定額プラン Free に申し込めるか、Terraform でどう指定するかを確認する(後述「未確認の点」)。
+- 今回はプランなし(従量課金)で配信する。定額プラン Free は別 ISSUE で扱う(後述「CloudFront の料金プランの方針」)。
+- AWS の無料利用枠(Free Tier)を使っているアカウントかどうかを、自分で確認しておく(Free プランの対象外と書かれているため。別 ISSUE の前提)。
 - Terraform の版を確認する。`use_lockfile` が使える版が要る(下記では `>= 1.11` と書いたが、**使える版は人が確認する**)。
 
 ## 2. tfstate 用バケット(`terraform/bootstrap/`)
@@ -182,10 +183,34 @@ grep -nE '(src|href)="/' packages/web/dist/index.html   # 何も出なければ 
 - 再読込や、ルート以外のパスで破綻しないか(単一ページのため 403/404 のフォールバックは不要の想定。要確認)。
 - Billing で当月の想定費用が $0。
 
+## CloudFront の料金プランの方針
+
+今回はプランなし(従量課金)で仕上げる。Budgets を先に作ってから `apply` する。定額プラン Free は別 ISSUE で扱う。以下は公開資料で確かめた事実と、未確認の点。
+
+事実(公開資料):
+
+- Terraform AWS プロバイダ: `aws_pricingplanmanager_subscription` の追加は issue #49232 で決まり、bot のコメントでは v6.69.0 でリリース済み。 https://github.com/hashicorp/terraform-provider-aws/issues/49232
+- Free プラン(AWS の公式ドキュメント。 https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html 、発表: https://aws.amazon.com/about-aws/whats-new/2026/09/cloudfront-flat-rate-pricing-plans-api/ ):
+  - 1 プラン = 配信 1 つ + apex ドメイン 1 つまで。
+  - WAF の web ACL を配信に関連付ける必要がある(費用はプランに含まれる)。
+  - アカウントあたり Free は 3 個まで。
+  - 含まれる量はリクエスト月 100 万・転送 100 GB。超過時の追加請求は無いが、継続して超えると配信が調整されうる。
+  - S3 オリジンは OAC で使える。
+  - 申し込みは即時で承認不要。
+  - プランに入っている間は配信を削除できない(先に解約する)。
+  - **AWS の無料利用枠(Free Tier)を使っているアカウントは対象外**と書かれている。
+
+未確認(人が確認する):
+
+- `aws_pricingplanmanager_subscription` のドキュメントページと、Free を指定する引数名(issue の例は `plan_tier = "PRO"`)。
+- 使う AWS プロバイダの版が 6.69.0 以上か。人が `terraform init` で確認する(現状の指定は `~> 6.0`)。
+- 自分のアカウントが無料利用枠の対象かどうか。
+- `*.cloudfront.net` だけ(独自ドメインなし)で Free プランが使えるか。記載が見つかっていない。
+- Free プランに必要な WAF の web ACL と、CLAUDE.md の「有料の WAF は入れない」との関係(相談事項)。
+
 ## 未確認の点(人が確認)
 
-- CloudFront の定額プラン Free を Terraform で指定できるか。**未確認。人が確認する。** `modules/frontend/main.tf` には推測で書かず、コメントで示してある。指定できない場合は、コンソールで作って `terraform import` するか、コンソール運用にするかを決める。
-- Free でも S3 オリジン + OAC が使えるか、許容量を超えたときに請求されない仕様か。
+- 通常の CloudFront(プランなし)の無料枠の最新の量。少量なら小さい見込みだが、**未確認**。Billing と Budgets で確かめる。
 - tfstate 用 S3 の保管料と Budgets の無料枠。
 - `use_lockfile` が使える Terraform の版。
 - ここに載せた Terraform は、`terraform fmt` / `init -backend=false` / `validate` までは通した。`plan` / `apply` は未実行(認証情報が要るため)。AWS プロバイダの版指定(`~> 6.0`)も、人が実環境で確かめる。

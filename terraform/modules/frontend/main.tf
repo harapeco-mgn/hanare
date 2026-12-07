@@ -49,9 +49,8 @@ resource "aws_cloudfront_distribution" "site" {
   comment             = "hanare web"
   tags                = var.tags
 
-  # 未確認(人が確認): CloudFront の定額プラン Free を Terraform で指定する方法。
-  # ここには推測で書かない。指定できなければ、コンソールで作って import するか、
-  # コンソール運用にする(docs/deploy.md「未確認の点」)。
+  # 今回はプランなし(従量課金)。Free プランへの申し込みは別 ISSUE で扱う。
+  # 引数名などは未確認のため、ここには書かない(docs/deploy.md「未確認の点」)。
 
   origin {
     origin_id                = "site"
