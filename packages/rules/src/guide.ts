@@ -1,13 +1,17 @@
 import { neighborsOf } from "./neighbors";
 import { visitorAt } from "./state";
+import { RAND_BAND, rand } from "./rand";
 import {
   GREENHOUSE,
   PLACE_COUNT,
+  VISITOR_CHANCE,
   VISITOR_TURNS,
   type Guide,
   type GuideResult,
   type Occupancy,
+  type Occupant,
   type State,
+  type VisitorKind,
 } from "./types";
 
 /** 距離1のうち、使用中の区画。左側が先。 */
@@ -15,16 +19,49 @@ function occupiedNeighbors(occupancy: Occupancy, slot: number): number[] {
   return neighborsOf(slot, 1).filter((n) => occupancy[n] !== null);
 }
 
-/** 案内した人以外の残りターンを1減らし、0 になった区画を空ける。 */
-function ageOccupancy(occupancy: Occupancy): Occupancy {
-  return occupancy.map((o) =>
-    o === null || o.turnsLeft <= 1 ? null : { kind: o.kind, turnsLeft: o.turnsLeft - 1 },
-  );
+/**
+ * 案内した瞬間(残りターンを減らす前)の占有で、使用中の隣を分類する。
+ * immediate: その場で終わる隣。chance: 神頼みの候補(確率型)。
+ * あと1の人(入れ違い)と、お花見帰り同士は数えない。いずれも左側が先。
+ */
+function classify(
+  occupancy: Occupancy,
+  place: number,
+  newKind: VisitorKind,
+): { immediate: number[]; chance: number[] } {
+  const immediate: number[] = [];
+  const chance: number[] = [];
+  if (place === GREENHOUSE) return { immediate, chance };
+  for (const n of occupiedNeighbors(occupancy, place)) {
+    const o = occupancy[n] as Occupant;
+    if (o.turnsLeft === 1) continue;
+    if (newKind === "hanami" && o.kind === "hanami") continue;
+    if (o.turnsLeft === null) chance.push(n);
+    else immediate.push(n);
+  }
+  return { immediate, chance };
+}
+
+/**
+ * 案内した人以外の全員を1ターン進める。残りターン型は1減らして 0 になれば空け、
+ * 確率型は rand(種, 案内前のターン, 1000 + 番号) が確率より小さければ空ける。
+ */
+function ageOccupancy(occupancy: Occupancy, place: number, seed: number, turn: number): Occupancy {
+  return occupancy.map((o, i) => {
+    if (o === null || i === place) return o;
+    if (o.turnsLeft === null) {
+      const chance = VISITOR_CHANCE[o.kind] as number;
+      return rand(seed, turn, RAND_BAND.chance + i) < chance
+        ? null
+        : { kind: o.kind, turnsLeft: null };
+    }
+    return o.turnsLeft <= 1 ? null : { kind: o.kind, turnsLeft: o.turnsLeft - 1 };
+  });
 }
 
 /**
  * 受付の人を place(区画 0〜7、温室 8)へ案内する。
- * 隣り合いの判定は、残りターンを減らす前の占有で行う。
+ * 隣り合いの判定は、残りターンを減らす前の占有で行う。神頼みの結果も同じ案内の中で決まる。
  * 置けない案内は状態を変えず、理由つきで返す。
  */
 export function guide(state: State, place: Guide): GuideResult {
@@ -34,15 +71,14 @@ export function guide(state: State, place: Guide): GuideResult {
   }
   if (state.occupancy[place] !== null) return { valid: false, reason: "occupied", state };
 
-  const turned = place === GREENHOUSE ? [] : occupiedNeighbors(state.occupancy, place);
-  const aged = ageOccupancy(state.occupancy);
+  const newKind = state.reception.kind;
+  const { immediate, chance } = classify(state.occupancy, place, newKind);
+  const aged = ageOccupancy(state.occupancy, place, state.seed, state.turn);
   const occupancy = aged.map((o, i) =>
-    i === place
-      ? { kind: state.reception.kind, turnsLeft: VISITOR_TURNS[state.reception.kind] }
-      : o,
+    i === place ? { kind: newKind, turnsLeft: VISITOR_TURNS[newKind] } : o,
   );
+  const turnedSlot = immediate[0] ?? chance.find((n) => occupancy[n] !== null);
   const turn = state.turn + 1;
-  const first = turned[0];
   return {
     valid: true,
     state: {
@@ -50,7 +86,7 @@ export function guide(state: State, place: Guide): GuideResult {
       turn,
       occupancy,
       reception: visitorAt(state.seed, turn),
-      ended: first === undefined ? null : { turnedSlot: first },
+      ended: turnedSlot === undefined ? null : { turnedSlot },
     },
   };
 }
