@@ -39,7 +39,7 @@ jobs:
           if printf '%s' "$PR_BODY" | grep -qE '^\s*- \[[xX]\] 要相談'; then hold "PR 本文で『要相談』にチェック"; fi
           case ",$PR_LABELS," in *,要相談,*) hold "『要相談』ラベル" ;; esac
 
-          PROTECTED='^(\.github/|CLAUDE\.md$|docs/design\.md$|docs/governance\.md$|terraform/|packages/rules/src/version\.ts$|vitest\.config\.ts$|tsconfig\.base\.json$|pnpm-workspace\.yaml$|\.prettierrc$|eslint\.config\.mjs$|scripts/check-harness\.mjs$)'
+          PROTECTED='^(\.github/|CLAUDE\.md$|docs/design\.md$|docs/governance\.md$|packages/rules/src/version\.ts$|vitest\.config\.ts$|tsconfig\.base\.json$|pnpm-workspace\.yaml$|\.prettierrc$|eslint\.config\.mjs$|scripts/check-harness\.mjs$)'
           FILES=$(gh pr diff "$PR" --repo "$REPO" --name-only)
           # .claude/knowledge/ は /retro の書き込み先なので自動マージの対象にする
           HIT=$(printf '%s\n' "$FILES" | grep -vE '^\.claude/knowledge/' | grep -E "$PROTECTED|^\.claude/" || true)
