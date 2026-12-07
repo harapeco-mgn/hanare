@@ -4,7 +4,7 @@
  */
 export const RAND_BAND = {
   visitor: 0,
-  /** 確率で帰る人の判定用(次の ISSUE で使う)。 */
+  /** 確率で帰る人の判定用。index は 1000 + 区画番号(温室は 1008)。 */
   chance: 1000,
 } as const;
 

@@ -1,10 +1,24 @@
 import { RAND_BAND, rand } from "./rand";
-import { PLACE_COUNT, VISITOR_KINDS, type State, type Visitor } from "./types";
+import { PLACE_COUNT, VISITOR_KINDS, type State, type Visitor, type VisitorKind } from "./types";
 
-/** そのターンに受付へ来る人。序盤の3種を均等に選ぶ。 */
+/** 難しさの段階。VISITOR_KINDS と同じ並びで、種類ごとの重みを持つ。 */
+const PHASES: readonly { readonly until: number; readonly weights: readonly number[] }[] = [
+  { until: 8, weights: [3, 4, 1, 0, 0, 0] }, // 序盤: ターン 0〜7
+  { until: 20, weights: [2, 3, 2, 2, 1, 2] }, // 中盤: ターン 8〜19
+  { until: Infinity, weights: [2, 3, 2, 2, 2, 3] }, // 終盤: ターン 20 以上
+];
+
+/** そのターンに受付へ来る人。段階ごとの重みで、乱数を1回だけ使って選ぶ。 */
 export function visitorAt(seed: number, turn: number): Visitor {
-  const i = Math.floor(rand(seed, turn, RAND_BAND.visitor) * VISITOR_KINDS.length);
-  return { kind: VISITOR_KINDS[i] as Visitor["kind"] };
+  const phase = PHASES.find((p) => turn < p.until) as (typeof PHASES)[number];
+  const total = phase.weights.reduce((a, b) => a + b, 0);
+  const pick = Math.floor(rand(seed, turn, RAND_BAND.visitor) * total);
+  let acc = 0;
+  for (const [i, weight] of phase.weights.entries()) {
+    acc += weight;
+    if (pick < acc) return { kind: VISITOR_KINDS[i] as VisitorKind };
+  }
+  throw new Error("抽選の重みが足りない");
 }
 
 /** 全区画が空き、受付に1人いる状態から始める。 */

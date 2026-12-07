@@ -2,14 +2,17 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   GREENHOUSE,
+  VISITOR_CHANCE,
+  VISITOR_KINDS,
   VISITOR_TURNS,
   createInitialState,
   guide,
-  neighborsOf,
   play,
   type GuideResult,
   type Occupancy,
+  type Occupant,
   type State,
+  type VisitorKind,
 } from "./index";
 
 const SEED = 42;
@@ -21,6 +24,12 @@ function ok(result: GuideResult): State {
 
 function run(seed: number, ops: number[]): State {
   return ok({ valid: true, state: play(seed, ops).at(-1) as State });
+}
+
+/** サラリーマンを a、次にサラリーマンを b へ案内した状態(種は SEED。受付の種類は固定する)。 */
+function twoWorkers(a: number, b: number, seed = SEED): State {
+  const first = ok(guide({ ...createInitialState(seed), reception: { kind: "worker" } }, a));
+  return ok(guide({ ...first, reception: { kind: "worker" } }, b));
 }
 
 function deepClone<T>(value: T): T {
@@ -49,7 +58,7 @@ describe("開始時の状態", () => {
     expect(["student", "worker", "elder"]).toContain(s.reception.kind);
   });
 
-  it("受付の来訪者は序盤の3種が出る", () => {
+  it("受付の来訪者は、開始時(ターン0)は序盤の3種が出る", () => {
     const kinds = new Set(
       Array.from({ length: 60 }, (_, seed) => createInitialState(seed).reception.kind),
     );
@@ -90,7 +99,7 @@ describe("案内の基本", () => {
   });
 
   it("終了後の案内は無効", () => {
-    const s = run(SEED, [3, 4]);
+    const s = twoWorkers(3, 4);
     expect(s.ended).not.toBeNull();
     expect(guide(s, 0)).toEqual({ valid: false, reason: "ended", state: s });
   });
@@ -98,19 +107,20 @@ describe("案内の基本", () => {
 
 describe("隣り合い", () => {
   it("使用中の人の左右どちらでも、振り向かれて終わる", () => {
-    expect(run(SEED, [3, 2]).ended).toEqual({ turnedSlot: 3 });
-    expect(run(SEED, [3, 4]).ended).toEqual({ turnedSlot: 3 });
+    expect(twoWorkers(3, 2).ended).toEqual({ turnedSlot: 3 });
+    expect(twoWorkers(3, 4).ended).toEqual({ turnedSlot: 3 });
   });
 
   it("端の区画でも範囲外を見ずに判定できる", () => {
-    expect(run(SEED, [0, 1]).ended).toEqual({ turnedSlot: 0 });
-    expect(run(SEED, [7, 6]).ended).toEqual({ turnedSlot: 7 });
-    expect(run(SEED, [1, 0]).ended).toEqual({ turnedSlot: 1 });
-    expect(run(SEED, [6, 7]).ended).toEqual({ turnedSlot: 6 });
+    expect(twoWorkers(0, 1).ended).toEqual({ turnedSlot: 0 });
+    expect(twoWorkers(7, 6).ended).toEqual({ turnedSlot: 7 });
+    expect(twoWorkers(1, 0).ended).toEqual({ turnedSlot: 1 });
+    expect(twoWorkers(6, 7).ended).toEqual({ turnedSlot: 6 });
   });
 
   it("隣が空いていれば終わらない", () => {
-    expect(run(SEED, [0, 2, 4, 6]).ended).toBeNull();
+    expect(twoWorkers(0, 2).ended).toBeNull();
+    expect(twoWorkers(4, 6).ended).toBeNull();
   });
 
   it("両隣に人がいるとき、左側の人が振り向く", () => {
@@ -129,7 +139,7 @@ describe("隣り合い", () => {
         fc.integer({ min: 0, max: 7 }),
         (seed, a, b) => {
           fc.pre(a !== b);
-          const ended = run(seed, [a, b]).ended;
+          const ended = twoWorkers(a, b, seed).ended;
           if (Math.abs(a - b) === 1) expect(ended).toEqual({ turnedSlot: a });
           else expect(ended).toBeNull();
         },
@@ -140,8 +150,8 @@ describe("隣り合い", () => {
 
 describe("向かっている途中", () => {
   it("案内した直後の人も使用中として扱う", () => {
-    expect(run(SEED, [3, 4]).ended).toEqual({ turnedSlot: 3 });
-    expect(run(SEED, [3, 5]).ended).toBeNull();
+    expect(twoWorkers(3, 4).ended).toEqual({ turnedSlot: 3 });
+    expect(twoWorkers(3, 5).ended).toBeNull();
   });
 });
 
@@ -173,30 +183,27 @@ describe("温室", () => {
 });
 
 describe("帰り", () => {
-  it("学生は次の案内で、サラリーマンは3回後、ご隠居は5回後に区画が空く", () => {
-    const leaves = (kind: "student" | "worker" | "elder") => {
-      const seed = Array.from({ length: 200 }, (_, i) => i).find(
-        (i) => createInitialState(i).reception.kind === kind,
-      ) as number;
-      let s = ok(guide(createInitialState(seed), 0));
-      for (let n = 1; n <= 6; n++) {
-        const next = [2, 4, 6, 8, 3, 5, 7, 1].find(
-          (p) => s.occupancy[p] === null && neighborsOf(p, 1).every((q) => s.occupancy[q] === null),
-        );
-        if (next === undefined) throw new Error("置ける先がない");
-        s = ok(guide(s, next));
-        if (s.occupancy[0] === null) return n;
+  it("学生は次の案内で、サラリーマンは3回後、ご隠居は5回後、お花見帰りは4回後に区画が空く", () => {
+    // 受付は学生に固定し、区画0の人が帰るまでに何回案内したかを数える
+    const leaves = (kind: "student" | "worker" | "elder" | "hanami") => {
+      let s = ok(guide({ ...createInitialState(SEED), reception: { kind } }, 0));
+      const places = [2, 4, 6, 8, 2, 4];
+      for (const [i, place] of places.entries()) {
+        s = ok(guide({ ...s, reception: { kind: "student" } }, place));
+        if (s.occupancy[0] === null) return i + 1;
       }
       return -1;
     };
     expect(leaves("student")).toBe(1);
     expect(leaves("worker")).toBe(3);
     expect(leaves("elder")).toBe(5);
+    expect(leaves("hanami")).toBe(4);
   });
 
   it("新しく案内された人は、そのターンでは減らない", () => {
     const s = ok(guide(createInitialState(SEED), 5));
-    expect(s.occupancy[5]?.turnsLeft).toBe(VISITOR_TURNS[createInitialState(SEED).reception.kind]);
+    const kind = createInitialState(SEED).reception.kind;
+    expect(s.occupancy[5]?.turnsLeft).toBe(VISITOR_TURNS[kind]);
   });
 });
 
@@ -303,6 +310,150 @@ describe("再現性", () => {
       fc.property(fc.integer(), anyOps, (seed, ops) => {
         const occ: Occupancy = (play(seed, ops).at(-1) as State).occupancy;
         expect(occ).toHaveLength(9);
+      }),
+    );
+  });
+});
+
+describe("6種を含む不変条件", () => {
+  const anyOps = fc.array(
+    fc.oneof(
+      fc.integer({ min: 0, max: 8 }),
+      fc.integer({ min: -5, max: 20 }),
+      fc.double({ noNaN: false }),
+    ),
+    { maxLength: 40 },
+  );
+
+  // 隣を避ける案内を多めに混ぜて、長く続く操作列も作る
+  const longOps = fc.array(
+    fc.oneof(
+      { weight: 8, arbitrary: fc.constantFrom(0, 2, 4, 6, 8) },
+      { weight: 1, arbitrary: fc.integer({ min: -2, max: 10 }) },
+    ),
+    { minLength: 10, maxLength: 40 },
+  );
+
+  const chanceArb: fc.Arbitrary<Occupant> = fc
+    .constantFrom(...VISITOR_KINDS.filter((k) => VISITOR_CHANCE[k] !== null))
+    .map((kind) => ({ kind, turnsLeft: null }));
+  const turnsArb: fc.Arbitrary<Occupant> = fc
+    .tuple(
+      fc.constantFrom(...VISITOR_KINDS.filter((k) => VISITOR_CHANCE[k] === null)),
+      fc.integer({ min: 1, max: 5 }),
+    )
+    .map(([kind, turnsLeft]) => ({ kind, turnsLeft }));
+  const occupantArb: fc.Arbitrary<Occupant | null> = fc.oneof(
+    fc.constant(null),
+    chanceArb,
+    turnsArb,
+  );
+  const stateArb: fc.Arbitrary<State> = fc.record({
+    seed: fc.integer(),
+    turn: fc.integer({ min: 0, max: 60 }),
+    occupancy: fc.array(occupantArb, { minLength: 9, maxLength: 9 }),
+    reception: fc.record({ kind: fc.constantFrom<VisitorKind>(...VISITOR_KINDS) }),
+    ended: fc.constant(null),
+  });
+  const placeArb = fc.oneof(fc.integer({ min: 0, max: 8 }), fc.integer({ min: -3, max: 12 }));
+
+  it("操作列の生成範囲: 6種が現れ、終了するものとしないものの両方がある", () => {
+    const samples = fc.sample(fc.tuple(fc.integer(), longOps), { numRuns: 300, seed: 7 });
+    const kinds = new Set<VisitorKind>();
+    let ended = 0;
+    for (const [seed, ops] of samples) {
+      const trail = play(seed, ops);
+      for (const s of trail) for (const o of s.occupancy) if (o) kinds.add(o.kind);
+      if (trail.at(-1)?.ended) ended++;
+    }
+    expect(kinds).toEqual(new Set(VISITOR_KINDS));
+    expect(ended).toBeGreaterThan(20);
+    expect(ended).toBeLessThan(300);
+  });
+
+  it("手組みの状態の生成範囲: 確率型の人が居て、案内の結果に終了も継続も出る", () => {
+    const samples = fc.sample(fc.tuple(stateArb, placeArb), { numRuns: 400, seed: 11 });
+    let valid = 0;
+    let ended = 0;
+    let withChance = 0;
+    for (const [s, p] of samples) {
+      if (s.occupancy.some((o) => o?.turnsLeft === null)) withChance++;
+      const r = guide(s, p);
+      if (r.valid) valid++;
+      if (r.valid && r.state.ended) ended++;
+    }
+    expect(withChance).toBeGreaterThan(100);
+    expect(valid).toBeGreaterThan(100);
+    expect(ended).toBeGreaterThan(30);
+    expect(ended).toBeLessThan(valid);
+  });
+
+  it("(a) 終了したら、振り向く区画に人が残っている(経過のすべての状態で)", () => {
+    fc.assert(
+      fc.property(fc.integer(), fc.oneof(anyOps, longOps), (seed, ops) => {
+        for (const s of play(seed, ops)) {
+          if (s.ended) expect(s.occupancy[s.ended.turnedSlot]).not.toBeNull();
+        }
+      }),
+    );
+    fc.assert(
+      fc.property(stateArb, placeArb, (s, p) => {
+        const r = guide(s, p);
+        if (r.valid && r.state.ended) {
+          expect(r.state.occupancy[r.state.ended.turnedSlot]).not.toBeNull();
+          expect(r.state.ended.turnedSlot).toBeLessThan(8);
+        }
+      }),
+    );
+  });
+
+  it("(b) 終了後の案内は、どの番号でも無効で状態を変えない", () => {
+    fc.assert(
+      fc.property(fc.integer(), anyOps, placeArb, (seed, ops, p) => {
+        const last = play(seed, ops).at(-1) as State;
+        fc.pre(last.ended !== null);
+        expect(guide(last, p)).toEqual({ valid: false, reason: "ended", state: last });
+      }),
+    );
+  });
+
+  it("(c) 同じ種と操作なら、途中経過も最終状態も深く等しい(手組みの状態でも)", () => {
+    fc.assert(
+      fc.property(stateArb, placeArb, (s, p) => {
+        expect(guide(s, p)).toEqual(guide(deepClone(s), p));
+      }),
+    );
+  });
+
+  it("(d) 手組みの状態を書き換えず、結果と参照を共有しない", () => {
+    fc.assert(
+      fc.property(stateArb, placeArb, (s, p) => {
+        const frozen = deepFreeze(deepClone(s));
+        const r = guide(frozen, p);
+        expect(frozen).toEqual(s);
+        if (r.valid) {
+          const before = new Set<unknown>(frozen.occupancy.filter((o) => o !== null));
+          for (const o of r.state.occupancy) if (o !== null) expect(before.has(o)).toBe(false);
+        }
+      }),
+    );
+  });
+
+  it("帰った人以外の占有は、確率型の残りターンが null のまま、残りターン型は1ずつ減る", () => {
+    fc.assert(
+      fc.property(stateArb, placeArb, (s, p) => {
+        const r = guide(s, p);
+        fc.pre(r.valid);
+        r.state.occupancy.forEach((after, i) => {
+          const before = s.occupancy[i] ?? null;
+          if (i === p) return;
+          if (after === null) return;
+          expect(before).not.toBeNull();
+          expect(after.kind).toBe((before as Occupant).kind);
+          const was = (before as Occupant).turnsLeft;
+          expect(after.turnsLeft).toBe(was === null ? null : was - 1);
+          expect(VISITOR_CHANCE[after.kind] === null).toBe(after.turnsLeft !== null);
+        });
       }),
     );
   });

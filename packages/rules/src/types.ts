@@ -3,15 +3,40 @@ export const SLOT_COUNT = 8;
 export const GREENHOUSE = 8;
 export const PLACE_COUNT = 9;
 
-/** 序盤の来訪者。残りターンの初期値は VISITOR_TURNS で決まる。 */
-export type VisitorKind = "student" | "worker" | "elder";
+/**
+ * 来訪者の種類。
+ * 残りターン型: student / worker / elder / hanami。
+ * 確率型: phone / scroll(残りターンを持たず、案内のたびに確率で帰るか決まる)。
+ */
+export type VisitorKind = "student" | "worker" | "elder" | "phone" | "scroll" | "hanami";
 
-export const VISITOR_KINDS: readonly VisitorKind[] = ["student", "worker", "elder"];
+export const VISITOR_KINDS: readonly VisitorKind[] = [
+  "student",
+  "worker",
+  "elder",
+  "phone",
+  "scroll",
+  "hanami",
+];
 
-export const VISITOR_TURNS: Readonly<Record<VisitorKind, number>> = {
+/** 残りターンの初期値。確率型は null。 */
+export const VISITOR_TURNS: Readonly<Record<VisitorKind, number | null>> = {
   student: 1,
   worker: 3,
   elder: 5,
+  phone: null,
+  scroll: null,
+  hanami: 4,
+};
+
+/** 1ターンごとに帰る確率。残りターン型は null。 */
+export const VISITOR_CHANCE: Readonly<Record<VisitorKind, number | null>> = {
+  student: null,
+  worker: null,
+  elder: null,
+  phone: 0.35,
+  scroll: 0.2,
+  hanami: null,
 };
 
 /** 受付にいる人。 */
@@ -19,10 +44,10 @@ export interface Visitor {
   readonly kind: VisitorKind;
 }
 
-/** 区画か温室にいる人(向かっている途中の人も同じ型)。 */
+/** 区画か温室にいる人(向かっている途中の人も同じ型)。確率型の turnsLeft は null。 */
 export interface Occupant {
   readonly kind: VisitorKind;
-  readonly turnsLeft: number;
+  readonly turnsLeft: number | null;
 }
 
 /** 0〜7 が区画、8 が温室。空きは null。 */
