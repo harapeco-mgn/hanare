@@ -89,4 +89,14 @@ describe("index.html の走査", () => {
     expect(html).toMatch(/id="result"[^>]*role="status"/);
     expect(html).toMatch(/<ruby>[\s\S]*<rt id="title-ruby">/);
   });
+
+  it("ボタンの文字色は背景色と別の、明示した色(白い覆いの中で白地に白にならない)", () => {
+    const rule = (html ?? "").match(/(?:^|\s)button \{([^}]*)\}/)?.[1] ?? "";
+    const color = rule.match(/(?:^|[;\s])color:\s*([^;\s]+)/)?.[1];
+    const background = rule.match(/background:\s*([^;\s]+)/)?.[1];
+    expect(color).toBeTruthy();
+    expect(background).toBeTruthy();
+    expect(color).not.toBe("inherit");
+    expect(color?.toLowerCase()).not.toBe(background?.toLowerCase());
+  });
 });
