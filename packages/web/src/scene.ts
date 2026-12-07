@@ -92,10 +92,10 @@ export function renderScene(painter: Painter, view: View): void {
   painter.polygon(rectPoints(0, 0, SCENE_W, SCENE_H), SCENE_BG);
   for (const slot of view.slots) drawSlot(painter, slot);
   for (const slot of view.slots) {
-    if (slot.turned) painter.sprite(sprites.bubble, centerX(slot.slot) - 10, SLOT_TOP - 4);
+    if (slot.turned) painter.sprite(sprites.bubble, centerX(slot.slot) - 10, SLOT_TOP - 1);
   }
   for (const slot of view.slots) {
-    if (slot.badge !== null) drawBadge(painter, slot.badge, centerX(slot.slot), 18);
+    if (slot.badge !== null) drawBadge(painter, slot.badge, centerX(slot.slot), 28);
   }
 }
 
