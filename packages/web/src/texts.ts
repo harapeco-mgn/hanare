@@ -1,0 +1,28 @@
+/** 画面に出す文字列は、ここだけに置く。 */
+export const texts = {
+  title: "花れ離れ",
+  receptionLabel: "受付",
+  upcomingLabel: "次に来る人",
+  waitButton: (left: number): string => `待たせる(あと${left}回)`,
+  /** 残りターン型の頭上の表示(上段)。 */
+  turnsLeft: (n: number): string => `あと${n}`,
+  /** 確率型の頭上の表示(上段)。 */
+  chance: (percent: number): string => `${percent}%`,
+  /** 経過ターンの表示(下段、小さく)。 */
+  elapsed: (n: number): string => `${n}ターン`,
+  endTurned: "……",
+  endTimeout: "時間切れ",
+  endExhausted: "苦情",
+  served: (n: number): string => `摘み終えた人 ${n}人`,
+  again: "もう一度",
+};
+
+/** テストが全文字列を集めるための一覧(関数は代表の数で呼ぶ)。 */
+export function allTexts(): string[] {
+  const out: string[] = [];
+  for (const value of Object.values(texts)) {
+    if (typeof value === "string") out.push(value);
+    else for (const n of [0, 1, 2, 3, 20, 35, 100]) out.push(value(n));
+  }
+  return out;
+}
