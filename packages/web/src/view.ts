@@ -6,8 +6,20 @@ import {
   type EndReason,
   type VisitorKind,
 } from "@hanare/rules";
+import { headingOf } from "./result";
 import type { Session } from "./session";
 import { texts } from "./texts";
+
+/** 受付・次の3人を出さない、人のいない花畑(タイトルの背景)。 */
+export function emptySlots(): readonly SlotView[] {
+  return Array.from({ length: PLACE_COUNT }, (_, slot) => ({
+    slot,
+    kind: null,
+    turned: false,
+    badge: null,
+    pressable: false,
+  }));
+}
 
 /** 頭上の2段表示。上段は残りターンか確率、下段は経過ターン。 */
 export interface Badge {
@@ -54,12 +66,6 @@ export function upperLabel(kind: VisitorKind, turnsLeft: number | null): string 
   return texts.chance(Math.round((VISITOR_CHANCE[kind] ?? 0) * 100));
 }
 
-const HEADINGS: Readonly<Record<EndReason, string>> = {
-  turned: texts.endTurned,
-  timeout: texts.endTimeout,
-  exhausted: texts.endExhausted,
-};
-
 export function buildView(session: Session, timeFraction: number): View {
   const state = session.state;
   const ended = state.ended;
@@ -93,7 +99,7 @@ export function buildView(session: Session, timeFraction: number): View {
         ? null
         : {
             reason: ended.reason,
-            heading: HEADINGS[ended.reason],
+            heading: headingOf(ended.reason),
             served: texts.served(state.served),
           },
     waitPressable: !over,

@@ -35,28 +35,71 @@
         gap: 4px 12px;
         min-height: 44px;
       }
-      #result {
+      [data-stage="title"] #hud,
+      [data-stage="title"] #bar {
+        visibility: hidden;
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
         display: flex;
         align-items: center;
-        gap: 12px;
+        justify-content: center;
+        overflow: auto;
       }
-      #result[hidden] {
+      .overlay[hidden] {
         display: none;
       }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 16px 28px;
+        border-radius: 10px;
+        text-align: center;
+      }
+      #title .panel {
+        background: rgba(255, 255, 255, 0.78);
+      }
+      #result .panel {
+        background: rgba(20, 18, 30, 0.8);
+        color: #fff;
+        text-shadow: 0 1px 2px #14121e;
+      }
+      #title-name {
+        margin: 0;
+        font-size: 40px;
+      }
+      #title-sub {
+        margin: 0;
+      }
+      #title-best,
+      #best {
+        font-size: 14px;
+      }
       #heading {
-        font-size: 20px;
+        font-size: 28px;
         font-weight: bold;
+      }
+      #best-updated {
+        font-weight: bold;
+      }
+      [hidden] {
+        display: none !important;
       }
       button {
         min-height: 44px;
         padding: 0 14px;
         font: inherit;
-        color: inherit;
+        color: #2b2a35;
         background: #fff;
         border: 2px solid #2b2a35;
         border-radius: 6px;
       }
-      button:disabled {
+      button:disabled,
+      button[aria-disabled="true"] {
         opacity: 0.4;
       }
       #scroller {
@@ -68,18 +111,33 @@
     </style>
   </head>
   <body>
-    <main id="app">
+    <main id="app" data-stage="title">
       <canvas id="hud"></canvas>
       <div id="bar">
         <button id="wait" type="button"></button>
-        <div id="result" hidden>
-          <span id="heading"></span>
-          <span id="served"></span>
-          <button id="again" type="button"></button>
-        </div>
       </div>
       <div id="scroller"><canvas id="scene"></canvas></div>
     </main>
+    <div id="title" class="overlay">
+      <div class="panel">
+        <h1 id="title-name">
+          <ruby><span id="title-name-text"></span><rt id="title-ruby"></rt></ruby>
+        </h1>
+        <p id="title-sub"></p>
+        <p id="title-best" hidden></p>
+        <button id="start" type="button"></button>
+      </div>
+    </div>
+    <div id="result" class="overlay" role="status" hidden>
+      <div class="panel">
+        <span id="heading"></span>
+        <span id="body" hidden></span>
+        <span id="served"></span>
+        <span id="best" hidden></span>
+        <span id="best-updated" hidden></span>
+        <button id="again" type="button" aria-disabled="true"></button>
+      </div>
+    </div>
     <script type="module" src="/src/dom/main.ts"></script>
   </body>
 </html>

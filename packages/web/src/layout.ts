@@ -1,3 +1,5 @@
+import { GREENHOUSE, SLOT_COUNT } from "@hanare/rules";
+
 /** 元の絵の大きさと配置(ドット単位)。区画は長方形で横1列、右端に離して温室。 */
 export const SCENE_W = 320;
 export const SCENE_H = 104;
@@ -6,8 +8,6 @@ export const SLOT_TOP = 48;
 export const SLOT_H = 48;
 const MARGIN = 8;
 const GREENHOUSE_GAP = 16;
-const SLOT_COUNT = 8;
-const GREENHOUSE = 8;
 
 /** 受付・次の3人・制限時間の帯。 */
 export const HUD_W = 160;
