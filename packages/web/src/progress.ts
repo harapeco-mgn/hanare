@@ -1,6 +1,6 @@
 import type { EndReason, State } from "@hanare/rules";
 import { darkness, resultTiming, type ResultTiming } from "./blackout";
-import { TURN_LEAD_MS, isHitStop, poseAt, type Pose } from "./effects";
+import { TURN_LEAD_MS, poseAt, type Pose } from "./effects";
 import { Walkers, figuresAt, type Figure } from "./people";
 import { Session } from "./session";
 import { MAX_STEP_MS, advance, createTimer, remainingRatio } from "./timer";
@@ -33,6 +33,9 @@ export class Game {
   #lastGuided = -1;
   /** 終了から、案内した人と先にいた人の両方が着くまで(ミリ秒)。隣り合い以外は 0。 */
   #arriveWaitMs = 0;
+  /** 終了の瞬間の動きの時計と、2人が着く時刻(動きの時計の値)。着いたら時計をこの値にぴったり揃える。 */
+  #motionBaseMs = 0;
+  #arriveMs = 0;
 
   constructor(newSeed: () => number, onEnd: (state: State) => void = () => {}) {
     this.#newSeed = newSeed;
@@ -60,11 +63,6 @@ export class Game {
   /** 歩きの動きの時計(ミリ秒)。制限時間の計測とは別。 */
   get motionMs(): number {
     return this.#motionMs;
-  }
-
-  /** 画面の動きを止めている間(隣り合いで、案内した人が着いた瞬間から約150ms)。 */
-  get hitStop(): boolean {
-    return this.#turned && isHitStop(this.#endedMs - this.#arriveWaitMs);
   }
 
   /** 歩いている人と、区画の中の人。位置と姿は動きの時計と振り向きから決まる。 */
@@ -163,9 +161,10 @@ export class Game {
     const step = Number.isFinite(deltaMs) ? Math.min(MAX_STEP_MS, Math.max(0, deltaMs)) : 0;
     if (this.#stage === "ended") {
       // 隣り合いで終わったときだけ、2人が着くまで歩きが進む。そのあとは止まったまま。
-      const before = Math.min(this.#endedMs, this.#arriveWaitMs);
+      // 差分を足し込むと浮動小数の誤差で到着の時刻に届かないことがあるので、毎回「起点 + 経過」で求め、着いたら到着の時刻そのものにする。
       this.#endedMs += step;
-      this.#motionMs += Math.min(this.#endedMs, this.#arriveWaitMs) - before;
+      this.#motionMs =
+        this.#endedMs >= this.#arriveWaitMs ? this.#arriveMs : this.#motionBaseMs + this.#endedMs;
       return;
     }
     this.#motionMs += step;
@@ -181,6 +180,8 @@ export class Game {
     this.#endedMs = 0;
     this.#motionMs = 0;
     this.#arriveWaitMs = 0;
+    this.#motionBaseMs = 0;
+    this.#arriveMs = 0;
     this.#lastGuided = -1;
     this.#walkers.reset();
     this.#stage = "playing";
@@ -192,14 +193,16 @@ export class Game {
     this.#stage = "ended";
     this.#endedMs = 0;
     const ended = session.state.ended;
-    this.#arriveWaitMs =
+    this.#motionBaseMs = this.#motionMs;
+    this.#arriveMs =
       ended.reason === "turned"
         ? Math.max(
-            0,
-            (this.#walkers.arrivalAt(this.#lastGuided) ?? this.#motionMs) - this.#motionMs,
-            (this.#walkers.arrivalAt(ended.turnedSlot) ?? this.#motionMs) - this.#motionMs,
+            this.#motionMs,
+            this.#walkers.arrivalAt(this.#lastGuided) ?? this.#motionMs,
+            this.#walkers.arrivalAt(ended.turnedSlot) ?? this.#motionMs,
           )
-        : 0;
+        : this.#motionMs;
+    this.#arriveWaitMs = this.#arriveMs - this.#motionBaseMs;
     this.#onEnd(session.state);
   }
 }

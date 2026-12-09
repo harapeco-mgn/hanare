@@ -285,21 +285,18 @@ describe("隣り合いで終わるときの順番", () => {
     expect(g.darkness(false)).toBe(0);
     run(g, 500); // 区画1に着くのは 525ms
     expect(g.reveal.pose).toBe("side");
-    expect(g.hitStop).toBe(false);
     expect(g.motionMs).toBe(500);
   });
 
   it("着いた瞬間から150msは画面の動きが止まり、そのあと肩をすくめ、100ms後に振り向く", () => {
     const g = turnedGame(false);
     run(g, 525);
-    expect(g.hitStop).toBe(true);
     const frozen = g.motionMs;
     expect(frozen).toBe(525);
     run(g, 100);
-    expect(g.hitStop).toBe(true);
+    expect(g.reveal.pose).toBe("side");
     expect(g.motionMs).toBe(frozen);
     run(g, 50); // 着いてから150ms
-    expect(g.hitStop).toBe(false);
     expect(g.reveal).toMatchObject({ slot: 0, pose: "shrug", sinceTurnMs: null });
     expect(g.figures().find((f) => f.slot === 0)?.look).toBe("shrug");
     run(g, 100); // 着いてから250ms
@@ -321,7 +318,7 @@ describe("隣り合いで終わるときの順番", () => {
 
   it("動きを減らす設定では、歩かず、ヒットストップとぎくっのあと振り向き、沈黙のあと切り替わる", () => {
     const g = turnedGame(true);
-    expect(g.hitStop).toBe(true);
+    expect(g.reveal.pose).toBe("side");
     run(g, 150);
     expect(g.reveal.pose).toBe("shrug");
     run(g, 100);
@@ -346,9 +343,48 @@ describe("隣り合いで終わるときの順番", () => {
     g.place(0); // 区画0は258msで着くが、先にいた区画1は525msで着く
     expect(g.reveal.slot).toBe(1);
     run(g, 500);
-    expect(g.hitStop).toBe(false);
+    expect(g.motionMs).toBe(500);
     run(g, 25);
-    expect(g.hitStop).toBe(true);
+    expect(g.motionMs).toBe(525);
+    run(g, 125);
+    expect(g.reveal.pose).toBe("side");
+    run(g, 25);
+    expect(g.reveal.pose).toBe("shrug");
+    run(g, 100);
+    expect(g.reveal.pose).toBe("front");
+  });
+
+  it("小数の刻みでも、十分に進めれば全員が着いて、振り向いた人は正面を向く(区画0〜7)", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 7 }),
+        fc.double({ min: 1, max: 33, noNaN: true }),
+        fc.integer({ min: 0, max: 5000 }),
+        fc.integer({ min: 0, max: 30 }),
+        (first, stepMs, seedFrom, idle) => {
+          let found = -1;
+          for (let i = seedFrom; i < seedFrom + 20000 && found < 0; i++) {
+            const s = new Session(i);
+            s.place(first);
+            s.place((first + 1) % 8);
+            if (s.state.ended?.reason === "turned") found = i;
+          }
+          if (found < 0) return true;
+          const g = new Game(seeds(found));
+          g.start();
+          for (let i = 0; i < idle; i++) g.tick(stepMs); // 端数の時刻から歩き出す
+          g.place(first);
+          g.place((first + 1) % 8);
+          for (let i = 0; i < Math.ceil(4000 / stepMs); i++) g.tick(stepMs);
+          const figs = g.figures();
+          const turned = figs.find((f) => f.slot === g.reveal.slot);
+          return (
+            turned?.look === "front" && figs.every((f) => f.look !== "walk0" && f.look !== "walk1")
+          );
+        },
+      ),
+      { numRuns: 300 },
+    );
   });
 });
 
@@ -362,7 +398,6 @@ describe("隣り合い以外の終わり", () => {
     expect(g.reason).toBe("exhausted");
     const before = g.figures()[0];
     const motion = g.motionMs;
-    expect(g.hitStop).toBe(false);
     expect(g.reveal).toEqual({ slot: null, pose: "side", sinceTurnMs: null });
     run(g, 200);
     expect(g.motionMs).toBe(motion);
@@ -379,6 +414,5 @@ describe("隣り合い以外の終わり", () => {
     const motion = g.motionMs;
     run(g, 100);
     expect(g.motionMs).toBe(motion);
-    expect(g.hitStop).toBe(false);
   });
 });
