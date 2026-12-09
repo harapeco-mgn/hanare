@@ -1,9 +1,20 @@
 import type { EndReason, State } from "@hanare/rules";
 import { darkness, resultTiming, type ResultTiming } from "./blackout";
+import { TURN_LEAD_MS, isHitStop, poseAt, type Pose } from "./effects";
+import { Walkers, figuresAt, type Figure } from "./people";
 import { Session } from "./session";
 import { MAX_STEP_MS, advance, createTimer, remainingRatio } from "./timer";
+import { walkDurationMs } from "./walk";
 
 export type Stage = "title" | "playing" | "ended";
+
+/** 隣り合いで終わったときの、先にいた人の振り向き。それ以外の終わりでは slot が null。 */
+export interface TurnReveal {
+  readonly slot: number | null;
+  readonly pose: Pose;
+  /** 振り向いてからの経過(ミリ秒)。まだ振り向いていないなら null。 */
+  readonly sinceTurnMs: number | null;
+}
 
 /**
  * 画面の進行。title → playing → ended を順に進む純粋な状態機械。
@@ -16,6 +27,12 @@ export class Game {
   #session: Session | null = null;
   #timer = createTimer(0);
   #endedMs = 0;
+  /** 歩きの動きの時計。遊んでいる間と、隣り合いで終わってから2人が着くまで進む。 */
+  #motionMs = 0;
+  readonly #walkers = new Walkers();
+  #lastGuided = -1;
+  /** 終了から、案内した人と先にいた人の両方が着くまで(ミリ秒)。隣り合い以外は 0。 */
+  #arriveWaitMs = 0;
 
   constructor(newSeed: () => number, onEnd: (state: State) => void = () => {}) {
     this.#newSeed = newSeed;
@@ -35,9 +52,52 @@ export class Game {
     return remainingRatio(this.#timer);
   }
 
-  /** 終了からの経過ミリ秒(終了前は 0)。 */
+  /** 終了からの経過ミリ秒(終了前は 0)。暗転・結果・振り向きの時刻は、すべてこれから導く。 */
   get endedMs(): number {
     return this.#endedMs;
+  }
+
+  /** 歩きの動きの時計(ミリ秒)。制限時間の計測とは別。 */
+  get motionMs(): number {
+    return this.#motionMs;
+  }
+
+  /** 画面の動きを止めている間(隣り合いで、案内した人が着いた瞬間から約150ms)。 */
+  get hitStop(): boolean {
+    return this.#turned && isHitStop(this.#endedMs - this.#arriveWaitMs);
+  }
+
+  /** 歩いている人と、区画の中の人。位置と姿は動きの時計と振り向きから決まる。 */
+  figures(): readonly Figure[] {
+    const reveal = this.reveal;
+    return figuresAt(
+      this.#walkers.visible(this.#motionMs),
+      this.#motionMs,
+      reveal.slot === null ? null : { slot: reveal.slot, pose: reveal.pose },
+    );
+  }
+
+  /** 隣り合いの振り向き。ルールの `turnedSlot` を見るだけで、隣の判定はしない。 */
+  get reveal(): TurnReveal {
+    const ended = this.#session?.state.ended;
+    if (!this.#turned || ended?.reason !== "turned")
+      return { slot: null, pose: "side", sinceTurnMs: null };
+    const sinceArrival = this.#endedMs - this.#arriveWaitMs;
+    const sinceTurn = sinceArrival - TURN_LEAD_MS;
+    return {
+      slot: ended.turnedSlot,
+      pose: poseAt(sinceArrival),
+      sinceTurnMs: sinceTurn >= 0 ? sinceTurn : null,
+    };
+  }
+
+  get #turned(): boolean {
+    return this.#stage === "ended" && this.#session?.state.ended?.reason === "turned";
+  }
+
+  /** 暗転・結果の起点。隣り合いは振り向きの時刻、それ以外は終了の瞬間。 */
+  get #sinceStart(): number {
+    return this.#turned ? this.#endedMs - this.#arriveWaitMs - TURN_LEAD_MS : this.#endedMs;
   }
 
   get reason(): EndReason | null {
@@ -47,7 +107,7 @@ export class Game {
   /** 暗転の濃さ。終了前は 0。 */
   darkness(reducedMotion: boolean): number {
     const reason = this.reason;
-    return reason === null ? 0 : darkness(reason, this.#endedMs, reducedMotion);
+    return reason === null ? 0 : darkness(reason, this.#sinceStart, reducedMotion);
   }
 
   /** 結果の出現と「もう一度」の有効。終了前はどちらも偽。 */
@@ -55,7 +115,7 @@ export class Game {
     const reason = this.reason;
     return reason === null
       ? { visible: false, againEnabled: false }
-      : resultTiming(reason, this.#endedMs, reducedMotion);
+      : resultTiming(reason, this.#sinceStart, reducedMotion);
   }
 
   /** 「はじめる」。title のときだけ有効。 */
@@ -72,9 +132,18 @@ export class Game {
     return true;
   }
 
-  place(slot: number): boolean {
+  /** 案内する。動きを減らす設定のときは歩きを省き、案内の瞬間に着いた扱いにする。 */
+  place(slot: number, reducedMotion = false): boolean {
     if (this.#stage !== "playing" || this.#session === null) return false;
     const done = this.#session.place(slot);
+    if (done) {
+      this.#lastGuided = slot;
+      this.#walkers.sync(
+        this.#session.state.occupancy,
+        this.#motionMs,
+        reducedMotion ? () => 0 : walkDurationMs,
+      );
+    }
     this.#checkEnd();
     return done;
   }
@@ -82,6 +151,7 @@ export class Game {
   wait(): boolean {
     if (this.#stage !== "playing" || this.#session === null) return false;
     const done = this.#session.wait();
+    if (done) this.#walkers.sync(this.#session.state.occupancy, this.#motionMs);
     this.#checkEnd();
     return done;
   }
@@ -92,9 +162,13 @@ export class Game {
     if (session === null || this.#stage === "title") return;
     const step = Number.isFinite(deltaMs) ? Math.min(MAX_STEP_MS, Math.max(0, deltaMs)) : 0;
     if (this.#stage === "ended") {
+      // 隣り合いで終わったときだけ、2人が着くまで歩きが進む。そのあとは止まったまま。
+      const before = Math.min(this.#endedMs, this.#arriveWaitMs);
       this.#endedMs += step;
+      this.#motionMs += Math.min(this.#endedMs, this.#arriveWaitMs) - before;
       return;
     }
+    this.#motionMs += step;
     const tick = advance(this.#timer, session.state.turn, false, step);
     this.#timer = tick.timer;
     if (tick.timeout) session.timeout();
@@ -105,6 +179,10 @@ export class Game {
     this.#session = new Session(this.#newSeed());
     this.#timer = createTimer(0);
     this.#endedMs = 0;
+    this.#motionMs = 0;
+    this.#arriveWaitMs = 0;
+    this.#lastGuided = -1;
+    this.#walkers.reset();
     this.#stage = "playing";
   }
 
@@ -113,6 +191,15 @@ export class Game {
     if (this.#stage !== "playing" || session === null || session.state.ended === null) return;
     this.#stage = "ended";
     this.#endedMs = 0;
+    const ended = session.state.ended;
+    this.#arriveWaitMs =
+      ended.reason === "turned"
+        ? Math.max(
+            0,
+            (this.#walkers.arrivalAt(this.#lastGuided) ?? this.#motionMs) - this.#motionMs,
+            (this.#walkers.arrivalAt(ended.turnedSlot) ?? this.#motionMs) - this.#motionMs,
+          )
+        : 0;
     this.#onEnd(session.state);
   }
 }

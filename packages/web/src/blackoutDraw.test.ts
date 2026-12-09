@@ -39,7 +39,7 @@ describe("暗転の描画", () => {
 
   it("濃さが0より大きいとき、最後に全面を覆う半透明のポリゴンを1つだけ足す", () => {
     const cases = [
-      [renderScene, 320, 104],
+      [renderScene, 320, 120],
       [renderHud, 160, 72],
     ] as const;
     for (const [draw, w, h] of cases) {
@@ -82,6 +82,6 @@ describe("人のいない花畑", () => {
     renderField(r.painter, emptySlots());
     expect(emptySlots()).toHaveLength(9);
     expect(r.log.some((l) => l.startsWith("text"))).toBe(false);
-    expect(r.polygons.length).toBe(10);
+    expect(r.polygons.length).toBe(11); // 背景、道、9つの地面
   });
 });

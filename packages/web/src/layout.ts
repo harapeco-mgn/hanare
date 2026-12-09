@@ -2,10 +2,21 @@ import { GREENHOUSE, SLOT_COUNT } from "@hanare/rules";
 
 /** 元の絵の大きさと配置(ドット単位)。区画は長方形で横1列、右端に離して温室。 */
 export const SCENE_W = 320;
-export const SCENE_H = 104;
+export const SCENE_H = 120;
 export const SLOT_W = 32;
 export const SLOT_TOP = 48;
 export const SLOT_H = 48;
+/** 区画の手前(下)の道。上端は区画の下端。 */
+export const ROAD_TOP = SLOT_TOP + SLOT_H;
+export const ROAD_COLOR = "#dccb9f";
+/** 人の絵(32×32)の左上は、区画の上端からこの距離。足元は絵の 29 行目。 */
+export const PERSON_DY = 8;
+export const PERSON_FOOT = 29;
+/** 道を歩く人の絵の上端(足元が道の中ほど)。歩き出しの横位置は列の左端。 */
+export const WALK_Y = 79;
+export const START_X = 0;
+/** 絵の上端がこれ以下になると、足元が区画の中に入る(区画の絵の順で描く)。 */
+export const SLOT_ENTER_Y = SLOT_TOP + SLOT_H - PERSON_FOOT;
 const MARGIN = 8;
 const GREENHOUSE_GAP = 16;
 

@@ -201,3 +201,184 @@ describe("もう一度", () => {
     expect(g.reason).toBeNull();
   });
 });
+
+/** 25ms ずつ進める(1回の更新の上限より細かく)。 */
+function run(g: Game, ms: number): void {
+  for (let t = 0; t < ms; t += 25) g.tick(25);
+}
+
+describe("歩きと動きの時計", () => {
+  it("案内すると道を歩き、時間とともに進む。向かっている区画は使用中", () => {
+    const g = new Game(seeds(5));
+    g.start();
+    expect(g.figures()).toEqual([]);
+    expect(g.place(3)).toBe(true);
+    const f0 = g.figures()[0];
+    expect(f0).toMatchObject({ slot: 3, x: 0, y: 79, layer: "road", live: true });
+    expect(g.place(3)).toBe(false);
+    run(g, 300);
+    const f1 = g.figures()[0];
+    expect(f1?.x).toBeCloseTo(36, 6);
+    expect(g.motionMs).toBe(300);
+  });
+
+  it("歩いている途中でも別の区画を案内できる。ターン・点数・記録は従来どおり", () => {
+    const g = new Game(seeds(5));
+    g.start();
+    g.place(0);
+    run(g, 100);
+    expect(g.place(6)).toBe(true);
+    expect(g.session?.record).toEqual([0, 6]);
+    expect(g.session?.state.turn).toBe(2);
+    expect(g.figures()).toHaveLength(2);
+  });
+
+  it("着いたら区画の中に立ち、動きを減らす設定なら案内の瞬間に着く", () => {
+    const g = new Game(seeds(5));
+    g.start();
+    g.place(2, true);
+    expect(g.figures()[0]).toMatchObject({ x: 72, y: 56, layer: "slot", look: "side" });
+  });
+
+  it("性質: ランダムな操作でも、人の数は占有と一致し、時計は戻らず、終わったあと記録は増えない", () => {
+    const op = fc.oneof(
+      fc.record({ k: fc.constant("place" as const), slot: fc.integer({ min: -1, max: 9 }) }),
+      fc.record({ k: fc.constant("wait" as const) }),
+      fc.record({ k: fc.constant("tick" as const), ms: fc.integer({ min: 0, max: 400 }) }),
+    );
+    fc.assert(
+      fc.property(fc.array(op, { maxLength: 60 }), fc.boolean(), (ops, reduced) => {
+        const g = new Game(seeds(5, 9, 21));
+        g.start();
+        let motion = 0;
+        for (const o of ops) {
+          const before = g.session?.record.length ?? 0;
+          const wasEnded = g.stage === "ended";
+          if (o.k === "place") g.place(o.slot, reduced);
+          else if (o.k === "wait") g.wait();
+          else g.tick(o.ms);
+          expect(g.motionMs).toBeGreaterThanOrEqual(motion);
+          motion = g.motionMs;
+          if (wasEnded) expect(g.session?.record.length).toBe(before);
+          const occupied = g.session?.state.occupancy.filter((x) => x !== null).length ?? 0;
+          expect(g.figures().filter((f) => f.live)).toHaveLength(occupied);
+        }
+      }),
+    );
+  });
+});
+
+describe("隣り合いで終わるときの順番", () => {
+  function turnedGame(reduced: boolean): Game {
+    const g = new Game(seeds(turnedSeed()));
+    g.start();
+    g.place(0, reduced);
+    g.place(1, reduced);
+    return g;
+  }
+
+  it("案内の瞬間に入力は止まるが、着くまで振り向かず、吹き出しも出ない", () => {
+    const g = turnedGame(false);
+    expect(g.stage).toBe("ended");
+    expect(g.place(5)).toBe(false);
+    expect(g.reveal).toEqual({ slot: 0, pose: "side", sinceTurnMs: null });
+    expect(g.darkness(false)).toBe(0);
+    run(g, 500); // 区画1に着くのは 525ms
+    expect(g.reveal.pose).toBe("side");
+    expect(g.hitStop).toBe(false);
+    expect(g.motionMs).toBe(500);
+  });
+
+  it("着いた瞬間から150msは画面の動きが止まり、そのあと肩をすくめ、100ms後に振り向く", () => {
+    const g = turnedGame(false);
+    run(g, 525);
+    expect(g.hitStop).toBe(true);
+    const frozen = g.motionMs;
+    expect(frozen).toBe(525);
+    run(g, 100);
+    expect(g.hitStop).toBe(true);
+    expect(g.motionMs).toBe(frozen);
+    run(g, 50); // 着いてから150ms
+    expect(g.hitStop).toBe(false);
+    expect(g.reveal).toMatchObject({ slot: 0, pose: "shrug", sinceTurnMs: null });
+    expect(g.figures().find((f) => f.slot === 0)?.look).toBe("shrug");
+    run(g, 100); // 着いてから250ms
+    expect(g.reveal).toEqual({ slot: 0, pose: "front", sinceTurnMs: 0 });
+    expect(g.figures().find((f) => f.slot === 0)?.look).toBe("front");
+    expect(g.motionMs).toBe(frozen);
+  });
+
+  it("暗転は振り向きの時刻から数える(静止600ms のあと)", () => {
+    const g = turnedGame(false);
+    run(g, 525 + 250 + 600);
+    expect(g.darkness(false)).toBe(0);
+    expect(g.timing(false).visible).toBe(false);
+    run(g, 25);
+    expect(g.darkness(false)).toBeGreaterThan(0);
+    run(g, 1200 + 200 - 25);
+    expect(g.timing(false).visible).toBe(true);
+  });
+
+  it("動きを減らす設定では、歩かず、ヒットストップとぎくっのあと振り向き、沈黙のあと切り替わる", () => {
+    const g = turnedGame(true);
+    expect(g.hitStop).toBe(true);
+    run(g, 150);
+    expect(g.reveal.pose).toBe("shrug");
+    run(g, 100);
+    expect(g.reveal.pose).toBe("front");
+    run(g, 600);
+    expect(g.darkness(true)).toBe(0);
+    run(g, 25);
+    expect(g.darkness(true)).toBe(0.6);
+  });
+
+  it("先にいた人がまだ歩いていて到着が遅いときは、その人が着くまで待つ", () => {
+    let seed = -1;
+    for (let i = 0; i < 5000 && seed < 0; i++) {
+      const s = new Session(i);
+      s.place(1);
+      s.place(0);
+      if (s.state.ended?.reason === "turned") seed = i;
+    }
+    const g = new Game(seeds(seed));
+    g.start();
+    g.place(1);
+    g.place(0); // 区画0は258msで着くが、先にいた区画1は525msで着く
+    expect(g.reveal.slot).toBe(1);
+    run(g, 500);
+    expect(g.hitStop).toBe(false);
+    run(g, 25);
+    expect(g.hitStop).toBe(true);
+  });
+});
+
+describe("隣り合い以外の終わり", () => {
+  it("使い切りで終わると、歩いている人はその位置で止まり、暗転は終了の瞬間から", () => {
+    const g = new Game(seeds(5));
+    g.start();
+    g.place(8);
+    run(g, 100);
+    for (let i = 0; i < 4; i++) g.wait();
+    expect(g.reason).toBe("exhausted");
+    const before = g.figures()[0];
+    const motion = g.motionMs;
+    expect(g.hitStop).toBe(false);
+    expect(g.reveal).toEqual({ slot: null, pose: "side", sinceTurnMs: null });
+    run(g, 200);
+    expect(g.motionMs).toBe(motion);
+    expect(g.figures()[0]).toEqual(before);
+    expect(g.darkness(false)).toBeGreaterThan(0);
+  });
+
+  it("時間切れでも、止まりは入らず、動きの時計は止まる", () => {
+    const g = new Game(seeds(5));
+    g.start();
+    g.place(8);
+    for (let i = 0; i < 300 && g.stage === "playing"; i++) g.tick(100);
+    expect(g.reason).toBe("timeout");
+    const motion = g.motionMs;
+    run(g, 100);
+    expect(g.motionMs).toBe(motion);
+    expect(g.hitStop).toBe(false);
+  });
+});

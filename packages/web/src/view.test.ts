@@ -162,6 +162,21 @@ describe("終了時の表示", () => {
     expect(view.slots[4]?.turned).toBe(false);
   });
 
+  it("先にいた人が正面になるまで、turned は偽(終了の入力停止は案内の瞬間のまま)", () => {
+    const seed = seedWhere((s) => kindOf(s) === "elder" && upcoming(s.state)[0]?.kind === "elder");
+    const s = new Session(seed);
+    s.place(3);
+    s.place(4);
+    for (const pose of ["side", "shrug"] as const) {
+      const view = buildView(s, 1, pose);
+      expect(view.slots.some((x) => x.turned)).toBe(false);
+      expect(view.ended?.reason).toBe("turned");
+      expect(view.slots.every((x) => !x.pressable)).toBe(true);
+      expect(view.waitPressable).toBe(false);
+    }
+    expect(buildView(s, 1, "front").slots[3]?.turned).toBe(true);
+  });
+
   it("終了前は ended が無い", () => {
     expect(buildView(new Session(1), 1).ended).toBeNull();
   });

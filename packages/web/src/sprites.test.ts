@@ -6,7 +6,13 @@ import { sprites } from "./sprites";
 const all: [string, Sprite][] = [
   ...VISITOR_KINDS.map((k): [string, Sprite] => [`横向き ${k}`, sprites.side[k]]),
   ...VISITOR_KINDS.map((k): [string, Sprite] => [`正面 ${k}`, sprites.front[k]]),
+  ...VISITOR_KINDS.flatMap((k): [string, Sprite][] => [
+    [`歩き1コマ目 ${k}`, sprites.walk[k][0]],
+    [`歩き2コマ目 ${k}`, sprites.walk[k][1]],
+    [`肩をすくめた姿 ${k}`, sprites.shrug[k]],
+  ]),
   ["吹き出し", sprites.bubble],
+  ["吹き出しの土台", sprites.bubbleBase],
   ["チューリップ", sprites.flowers.tulip],
   ["たんぽぽ", sprites.flowers.dandelion],
   ["コスモス", sprites.flowers.cosmos],
@@ -64,6 +70,60 @@ describe("ドット絵", () => {
     for (let x = 0; x < 32; x++) {
       expect(sprites.grass.pixels[13 * 32 + x]).not.toBe(0);
     }
+  });
+});
+
+const lowestRow = (s: Sprite): number => {
+  let last = -1;
+  s.pixels.forEach((p, i) => {
+    if (p !== 0) last = i;
+  });
+  return Math.floor(last / s.width);
+};
+const FOOT_ROWS = (s: Sprite): number[] => s.pixels.slice(28 * 32, 29 * 32);
+
+describe("歩きと肩をすくめた姿", () => {
+  it("来訪者6種ぶん、右向き32×32の歩き2コマと、肩をすくめた1コマがある", () => {
+    expect(VISITOR_KINDS).toHaveLength(6);
+    for (const k of VISITOR_KINDS) {
+      expect(sprites.walk[k]).toHaveLength(2);
+      for (const s of [...sprites.walk[k], sprites.shrug[k]]) {
+        expect([s.width, s.height]).toEqual([32, 32]);
+        expect(s.palette).toEqual(sprites.side[k].palette);
+      }
+    }
+  });
+
+  it("歩きの2コマは、足の形が互いに違い、立ち姿とも違う", () => {
+    for (const k of VISITOR_KINDS) {
+      const [a, b] = sprites.walk[k];
+      expect(FOOT_ROWS(a)).not.toEqual(FOOT_ROWS(b));
+      expect(FOOT_ROWS(a)).not.toEqual(FOOT_ROWS(sprites.side[k]));
+      expect(FOOT_ROWS(b)).not.toEqual(FOOT_ROWS(sprites.side[k]));
+    }
+  });
+
+  it("歩きも、肩をすくめた姿も、立ち姿より低くならない(しゃがまない)", () => {
+    for (const k of VISITOR_KINDS) {
+      const base = lowestRow(sprites.side[k]);
+      for (const s of [...sprites.walk[k], sprites.shrug[k]]) expect(lowestRow(s)).toBe(base);
+    }
+  });
+
+  it("肩をすくめた姿は、横向きの立ち姿と違い、頭の上の端は1ドット下がっている", () => {
+    const top = (s: Sprite): number => Math.floor(s.pixels.findIndex((p) => p !== 0) / 32);
+    for (const k of VISITOR_KINDS) {
+      expect(sprites.shrug[k].pixels).not.toEqual(sprites.side[k].pixels);
+      expect(top(sprites.shrug[k])).toBe(top(sprites.side[k]) + 1);
+    }
+  });
+
+  it("吹き出しの土台は、完成形から点の2×3だけが無い", () => {
+    const diff = sprites.bubble.pixels
+      .map((p, i) => (p === sprites.bubbleBase.pixels[i] ? -1 : i))
+      .filter((i) => i >= 0);
+    expect(diff).toHaveLength(12);
+    for (const i of diff) expect(sprites.bubbleBase.pixels[i]).toBe(1);
   });
 });
 
