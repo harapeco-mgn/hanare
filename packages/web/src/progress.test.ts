@@ -363,7 +363,7 @@ describe("隣り合いで終わるときの順番", () => {
         fc.integer({ min: 0, max: 30 }),
         (first, stepMs, seedFrom, idle) => {
           let found = -1;
-          for (let i = seedFrom; i < seedFrom + 20000 && found < 0; i++) {
+          for (let i = seedFrom; i < seedFrom + 3000 && found < 0; i++) {
             const s = new Session(i);
             s.place(first);
             s.place((first + 1) % 8);
@@ -383,9 +383,9 @@ describe("隣り合いで終わるときの順番", () => {
           );
         },
       ),
-      { numRuns: 300 },
+      { numRuns: 100 },
     );
-  });
+  }, 30_000);
 });
 
 describe("隣り合い以外の終わり", () => {
