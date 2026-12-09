@@ -6,6 +6,7 @@ import {
   type EndReason,
   type VisitorKind,
 } from "@hanare/rules";
+import type { Pose } from "./effects";
 import { headingOf } from "./result";
 import type { Session } from "./session";
 import { texts } from "./texts";
@@ -30,7 +31,7 @@ export interface Badge {
 export interface SlotView {
   readonly slot: number;
   readonly kind: VisitorKind | null;
-  /** 振り向いて正面を向いている(隣り合いで終わったときの、turnedSlot の人だけ)。 */
+  /** 振り向いて正面を向いている(隣り合いで終わったときの、turnedSlot の人だけ。振り向く時刻まで偽)。 */
   readonly turned: boolean;
   readonly badge: Badge | null;
   /** 押せる(空きかつ終了前。隣り合いは見ない)。 */
@@ -66,7 +67,8 @@ export function upperLabel(kind: VisitorKind, turnsLeft: number | null): string 
   return texts.chance(Math.round((VISITOR_CHANCE[kind] ?? 0) * 100));
 }
 
-export function buildView(session: Session, timeFraction: number): View {
+/** pose は先にいた人の姿勢(既定は振り向いたあと)。正面になるまで turned は偽で、吹き出しも出ない。 */
+export function buildView(session: Session, timeFraction: number, pose: Pose = "front"): View {
   const state = session.state;
   const ended = state.ended;
   const over = ended !== null;
@@ -77,7 +79,8 @@ export function buildView(session: Session, timeFraction: number): View {
     slots.push({
       slot,
       kind: o === null ? null : o.kind,
-      turned: ended?.reason === "turned" && ended.turnedSlot === slot && o !== null,
+      turned:
+        ended?.reason === "turned" && ended.turnedSlot === slot && o !== null && pose === "front",
       badge:
         o === null || elapsed === null
           ? null

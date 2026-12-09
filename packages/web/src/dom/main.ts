@@ -1,12 +1,13 @@
 import { RULE_VERSION } from "@hanare/rules";
 import { BestKeeper, type BestResult } from "../best";
 import { HUD_H, HUD_W, SCENE_H, SCENE_W, hitSlot, scaleFor } from "../layout";
-import { Game } from "../progress";
+import { buildFrame, type Press } from "../frame";
+import { Game, type Stage } from "../progress";
 import { resultText } from "../result";
 import { renderField, renderHud, renderScene } from "../scene";
 import { chooseSeed, randomSeed } from "../seed";
 import { texts } from "../texts";
-import { buildView, emptySlots } from "../view";
+import { emptySlots } from "../view";
 import { canvasPainter } from "./canvasPainter";
 import { browserStorage } from "./storage";
 
@@ -91,6 +92,54 @@ function showResult(): void {
   setText("best-updated", text.bestUpdated);
 }
 
+const sceneCtx = scene.getContext("2d") as CanvasRenderingContext2D;
+const hudCtx = hud.getContext("2d") as CanvasRenderingContext2D;
+/** 区画を押した直近の記録(沈み・震えの表示用)。 */
+let press: Press | null = null;
+
+/** 歩きと演出は毎フレーム描き直す。タイトルの背景だけは、変わったときだけ。 */
+function drawTitleField(): void {
+  if (dirty) renderField(canvasPainter(sceneCtx, scale), emptySlots());
+}
+
+function drawPlaying(game: Game, now: number, dark: number, motion: boolean): void {
+  const frame = buildFrame(game, press, now, motion);
+  if (frame === null) return;
+  renderHud(canvasPainter(hudCtx, scale), frame.view, dark);
+  renderScene(canvasPainter(sceneCtx, scale), frame.view, dark, frame.fx);
+  if (dirty) {
+    waitButton.textContent = frame.view.waitLabel;
+    waitButton.disabled = !frame.view.waitPressable;
+  }
+}
+
+function syncStage(stage: Stage, dark: number): void {
+  if (!dirty) return;
+  if (stage !== shownStage) {
+    app.dataset.stage = stage;
+    title.hidden = stage !== "title";
+    if (stage === "title") showTitle();
+    if (stage !== "ended") {
+      result.hidden = true;
+      resultShown = false;
+    }
+  }
+  shownStage = stage;
+  shownDarkness = dark;
+  dirty = false;
+}
+
+function syncResult(motion: boolean): void {
+  const timing = game.timing(motion);
+  if (timing.visible && !resultShown) {
+    showResult();
+    result.hidden = false;
+    resultShown = true;
+    againButton.focus();
+  }
+  againButton.setAttribute("aria-disabled", String(!timing.againEnabled));
+}
+
 function frame(now: number): void {
   const delta = last === null ? 0 : now - last;
   last = now;
@@ -100,58 +149,22 @@ function frame(now: number): void {
   const dark = game.darkness(motion);
 
   if (stage !== shownStage || dark !== shownDarkness) dirty = true;
-  const session = game.session;
-  if (stage === "title" || session === null) {
-    if (dirty) {
-      const painter = canvasPainter(scene.getContext("2d") as CanvasRenderingContext2D, scale);
-      renderField(painter, emptySlots());
-    }
-  } else {
-    const view = buildView(session, game.timeFraction);
-    renderHud(canvasPainter(hud.getContext("2d") as CanvasRenderingContext2D, scale), view, dark);
-    if (dirty) {
-      renderScene(
-        canvasPainter(scene.getContext("2d") as CanvasRenderingContext2D, scale),
-        view,
-        dark,
-      );
-      waitButton.textContent = view.waitLabel;
-      waitButton.disabled = !view.waitPressable;
-    }
-  }
-
-  if (dirty) {
-    if (stage !== shownStage) {
-      app.dataset.stage = stage;
-      title.hidden = stage !== "title";
-      if (stage === "title") showTitle();
-      if (stage !== "ended") {
-        result.hidden = true;
-        resultShown = false;
-      }
-    }
-    shownStage = stage;
-    shownDarkness = dark;
-    dirty = false;
-  }
-
-  if (stage === "ended") {
-    const timing = game.timing(motion);
-    if (timing.visible && !resultShown) {
-      showResult();
-      result.hidden = false;
-      resultShown = true;
-      againButton.focus();
-    }
-    againButton.setAttribute("aria-disabled", String(!timing.againEnabled));
-  }
+  if (stage === "title" || game.session === null) drawTitleField();
+  else drawPlaying(game, now, dark, motion);
+  syncStage(stage, dark);
+  if (stage === "ended") syncResult(motion);
   requestAnimationFrame(frame);
 }
 
 scene.addEventListener("click", (e) => {
+  if (game.stage === "title") return;
   const box = scene.getBoundingClientRect();
   const slot = hitSlot((e.clientX - box.left) / scale, (e.clientY - box.top) / scale);
-  if (slot !== null && game.place(slot)) dirty = true;
+  if (slot === null) return;
+  // 押せたら沈み、押せなかった(使用中・終了後)ら震える。どちらも占有と終了だけで決まる。
+  const placed = game.place(slot, reduced.matches);
+  press = { slot, kind: placed ? "sink" : "shake", atMs: e.timeStamp };
+  if (placed) dirty = true;
 });
 waitButton.addEventListener("click", () => {
   if (game.wait()) dirty = true;

@@ -1,6 +1,18 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { boxOf, flowerOf, groundColor, hitSlot, scaleFor } from "./layout";
+import {
+  PERSON_DY,
+  ROAD_TOP,
+  SCENE_H,
+  SLOT_ENTER_Y,
+  START_X,
+  WALK_Y,
+  boxOf,
+  flowerOf,
+  groundColor,
+  hitSlot,
+  scaleFor,
+} from "./layout";
 
 const CENTERS = [24, 56, 88, 120, 152, 184, 216, 248, 296];
 
@@ -105,10 +117,39 @@ describe("配置", () => {
   });
 });
 
+describe("道", () => {
+  it("区画の手前に道があり、元の絵の高さは120ドット", () => {
+    expect(SCENE_H).toBe(120);
+    expect(ROAD_TOP).toBe(96);
+    expect(ROAD_TOP).toBe(boxOf(0).y + boxOf(0).h);
+  });
+
+  it("歩き出しは列の左端の道の上、入口は区画の中の立ち位置", () => {
+    expect(START_X).toBe(0);
+    expect(WALK_Y).toBe(79);
+    expect(PERSON_DY).toBe(8);
+    expect(SLOT_ENTER_Y).toBe(67);
+    expect(WALK_Y + 29).toBeGreaterThanOrEqual(ROAD_TOP);
+    expect(WALK_Y + 29).toBeLessThan(SCENE_H);
+  });
+
+  it("道の領域を押しても区画は返らない", () => {
+    for (const x of [8, 24, 120, 250, 296]) {
+      for (const y of [96, 100, 110, 119.9]) expect(hitSlot(x, y)).toBeNull();
+    }
+  });
+});
+
 describe("倍率", () => {
   it("PC(1280×720)は3倍、スマホ縦(360×640)は2倍", () => {
     expect(scaleFor(1280, 720)).toBe(3);
     expect(scaleFor(360, 640)).toBe(2);
+  });
+
+  it("道を足した高さで1画面に収まる最大の倍率(高さ800なら3倍、864なら4倍)", () => {
+    expect(scaleFor(1600, 800)).toBe(3);
+    expect(scaleFor(1600, 864)).toBe(4);
+    expect(scaleFor(1600, 863)).toBe(3);
   });
 
   it("性質:常に2以上の整数で、区画の中心間は64 CSS ピクセル以上", () => {

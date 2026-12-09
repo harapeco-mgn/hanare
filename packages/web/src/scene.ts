@@ -1,16 +1,22 @@
 import type { Box } from "./layout";
 import {
+  ROAD_COLOR,
+  ROAD_TOP,
   HUD_H,
   HUD_W,
   SCENE_H,
   SCENE_W,
   SLOT_TOP,
   boxOf,
+  PERSON_DY,
   centerX,
   flowerOf,
   groundColor,
 } from "./layout";
+import { DOT_COUNT, type BubbleState, type Shift } from "./effects";
+import type { Figure } from "./people";
 import type { Painter, Point, TextStyle } from "./painter";
+import type { Sprite } from "./sprite";
 import { sprites } from "./sprites";
 import type { Badge, SlotView, View } from "./view";
 import { texts } from "./texts";
@@ -18,8 +24,6 @@ import { texts } from "./texts";
 const INK = "#2b2a35";
 const SCENE_BG = "#cfe3a8";
 const HUD_BG = "#e8f2d4";
-/** 人の絵の左上は、区画の上端からこの距離。 */
-const PERSON_DY = 8;
 /** 手前の草の位置(区画の上端から)。足元(絵の下の方)をここで隠す。 */
 const GRASS_DY = 30;
 const GREENHOUSE_FRONT_DY = 34;
@@ -60,21 +64,69 @@ function drawFlowers(painter: Painter, box: Box, slot: number, front: boolean): 
   for (const p of flowerSpots(box, slot, front)) painter.sprite(flower, p.x, p.y);
 }
 
-function drawSlot(painter: Painter, view: SlotView): void {
+/** 人の絵。歩きは右向きの2コマ、振り向く前の肩をすくめた姿、正面。 */
+function spriteOf(figure: Figure): Sprite {
+  switch (figure.look) {
+    case "walk0":
+      return sprites.walk[figure.kind][0];
+    case "walk1":
+      return sprites.walk[figure.kind][1];
+    case "shrug":
+      return sprites.shrug[figure.kind];
+    case "front":
+      return sprites.front[figure.kind];
+    default:
+      return sprites.side[figure.kind];
+  }
+}
+
+/** 動かない(歩きのない)ときの人。区画にいる人を、そのまま区画の中に立たせる。 */
+export function settledFigures(slots: readonly SlotView[]): readonly Figure[] {
+  return slots.flatMap((s): Figure[] => {
+    if (s.kind === null) return [];
+    const box = boxOf(s.slot);
+    return [
+      {
+        slot: s.slot,
+        kind: s.kind,
+        x: box.x,
+        y: box.y + PERSON_DY,
+        layer: "slot",
+        look: s.turned ? "front" : "side",
+        live: true,
+      },
+    ];
+  });
+}
+
+/** 区画の絵だけをずらして描く窓口(押した手応えの沈みと震え)。 */
+function shifted(painter: Painter, dx: number, dy: number): Painter {
+  if (dx === 0 && dy === 0) return painter;
+  return {
+    polygon: (points, color) =>
+      painter.polygon(
+        points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+        color,
+      ),
+    sprite: (sprite, x, y) => painter.sprite(sprite, x + dx, y + dy),
+    text: (text, x, y, style) => painter.text(text, x + dx, y + dy, style),
+  };
+}
+
+function drawSlot(painter: Painter, view: SlotView, inside: readonly Figure[]): void {
   const box = boxOf(view.slot);
   painter.polygon(rectPoints(box.x, box.y, box.w, box.h), groundColor(view.slot));
-  const person =
-    view.kind === null ? null : (view.turned ? sprites.front : sprites.side)[view.kind];
-  const px = box.x;
-  const py = box.y + PERSON_DY;
+  const drawPeople = (): void => {
+    for (const f of inside) painter.sprite(spriteOf(f), f.x, f.y);
+  };
   if (view.slot === 8) {
     painter.sprite(sprites.greenhouse, box.x, box.y);
-    if (person !== null) painter.sprite(person, px, py);
+    drawPeople();
     painter.sprite(sprites.greenhouseFront, box.x, box.y + GREENHOUSE_FRONT_DY);
     return;
   }
   drawFlowers(painter, box, view.slot, false);
-  if (person !== null) painter.sprite(person, px, py);
+  drawPeople();
   painter.sprite(sprites.grass, box.x, box.y + GRASS_DY);
   drawFlowers(painter, box, view.slot, true);
 }
@@ -97,23 +149,65 @@ function drawVeil(painter: Painter, w: number, h: number, darkness: number): voi
   if (darkness > 0) painter.polygon(rectPoints(0, 0, w, h), veil(darkness));
 }
 
-/** 人のいない花畑(タイトルの背景)。 */
-export function renderField(painter: Painter, slots: readonly SlotView[]): void {
+/** 画面だけの演出。省くと、動きのない静止した絵になる。 */
+export interface SceneFx {
+  /** 歩いている人と区画の中の人。省くと、占有のとおり区画の中に立たせる。 */
+  readonly figures?: readonly Figure[];
+  /** 吹き出しの点の数と大きさ。省くと完成形。 */
+  readonly bubble?: BubbleState;
+  /** 区画ごとの絵のずれ。 */
+  readonly shifts?: Readonly<Record<number, Shift>>;
+}
+
+/** 道と区画。区画ごとに、地面 → 奥の花 → 人 → 手前の花の順。人のいない花畑(タイトルの背景)にも使う。 */
+export function renderField(
+  painter: Painter,
+  slots: readonly SlotView[],
+  figures: readonly Figure[] = [],
+  shifts: Readonly<Record<number, Shift>> = {},
+): void {
   painter.polygon(rectPoints(0, 0, SCENE_W, SCENE_H), SCENE_BG);
-  for (const slot of slots) drawSlot(painter, slot);
+  painter.polygon(rectPoints(0, ROAD_TOP, SCENE_W, SCENE_H - ROAD_TOP), ROAD_COLOR);
+  for (const slot of slots) {
+    const shift = shifts[slot.slot] ?? { dx: 0, dy: 0 };
+    drawSlot(
+      shifted(painter, shift.dx, shift.dy),
+      slot,
+      figures.filter((f) => f.slot === slot.slot && f.layer === "slot"),
+    );
+  }
+}
+
+function drawBubble(painter: Painter, slot: number, bubble: BubbleState | undefined): void {
+  const x = centerX(slot) - 10;
+  const y = SLOT_TOP - 1;
+  if (bubble === undefined || (bubble.dots >= DOT_COUNT && bubble.scale === 1)) {
+    painter.sprite(sprites.bubble, x, y);
+    return;
+  }
+  painter.sprite(sprites.bubbleBase, x, y);
+  for (let k = 0; k < bubble.dots; k++) {
+    const size = k === bubble.dots - 1 ? Math.round(2 * bubble.scale) : 2;
+    const left = x + 4 + 5 * k - Math.floor(size / 2);
+    const top = y + 4 - Math.floor(size / 2);
+    painter.polygon(rectPoints(left, top, size, size), INK);
+  }
 }
 
 /**
- * 区画8つと温室。区画ごとに、地面 → 奥の花 → 人 → 手前の花の順。吹き出しと頭上の表示は最後。
+ * 道と区画8つと温室。道の上の人は区画より手前に描く。吹き出しと頭上の表示は最後。
  * 暗転の濃さが 0 より大きいとき、最後に画面全体を覆う。
  */
-export function renderScene(painter: Painter, view: View, darkness = 0): void {
-  renderField(painter, view.slots);
+export function renderScene(painter: Painter, view: View, darkness = 0, fx: SceneFx = {}): void {
+  const figures = fx.figures ?? settledFigures(view.slots);
+  renderField(painter, view.slots, figures, fx.shifts);
+  for (const f of figures) if (f.layer === "road") painter.sprite(spriteOf(f), f.x, f.y);
   for (const slot of view.slots) {
-    if (slot.turned) painter.sprite(sprites.bubble, centerX(slot.slot) - 10, SLOT_TOP - 1);
+    if (slot.turned) drawBubble(painter, slot.slot, fx.bubble);
   }
-  for (const slot of view.slots) {
-    if (slot.badge !== null) drawBadge(painter, slot.badge, centerX(slot.slot), 28);
+  for (const f of figures) {
+    const badge = f.live ? (view.slots[f.slot]?.badge ?? null) : null;
+    if (badge !== null) drawBadge(painter, badge, f.x + 16, f.y - 28);
   }
   drawVeil(painter, SCENE_W, SCENE_H, darkness);
 }

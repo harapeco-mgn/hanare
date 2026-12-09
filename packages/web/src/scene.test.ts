@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { upcoming } from "@hanare/rules";
 import type { Painter, Point, TextStyle } from "./painter";
-import { renderHud, renderScene } from "./scene";
+import { Game } from "./progress";
+import { renderHud, renderScene, type SceneFx } from "./scene";
 import { Session } from "./session";
 import type { Sprite } from "./sprite";
 import { sprites } from "./sprites";
@@ -221,5 +222,139 @@ describe("受付と次の3人", () => {
     expect(width(1)).toEqual([152, 152]);
     expect(width(0.5)).toEqual([152, 76]);
     expect(width(0)).toEqual([152]);
+  });
+});
+
+describe("歩きの描画", () => {
+  const seed = seedWhere((s) => s.state.reception.kind === "worker");
+
+  function playing(slot: number, reduced = false): Game {
+    const g = new Game(() => seed);
+    g.start();
+    g.place(slot, reduced);
+    return g;
+  }
+
+  function draw(g: Game, fx?: SceneFx): Call[] {
+    const r = recorder();
+    const session = g.session as Session;
+    renderScene(r.painter, buildView(session, 1), 0, fx ?? { figures: g.figures() });
+    return r.calls;
+  }
+
+  const indexOfSprite = (calls: Call[], sprite: Sprite): number =>
+    calls.findIndex((c) => c.t === "sprite" && c.sprite === sprite);
+
+  it("歩いている人は道の上に、右向きの歩きの絵で、すべての区画より手前に描く", () => {
+    const g = playing(5);
+    const calls = draw(g);
+    const i = indexOfSprite(calls, sprites.walk.worker[0]);
+    expect(i).toBeGreaterThan(-1);
+    const last = calls.map((c, k) => (c.t === "sprite" && c.sprite === sprites.grass ? k : -1));
+    expect(i).toBeGreaterThan(Math.max(...last));
+    const walker = calls[i];
+    if (walker?.t !== "sprite") throw new Error("絵ではない");
+    expect([walker.x, walker.y]).toEqual([0, 79]);
+    expect(indexOfSprite(calls, sprites.side.worker)).toBe(-1);
+  });
+
+  it("道の色の帯が区画の手前(下)にある", () => {
+    const calls = draw(playing(5));
+    const road = calls.find((c) => c.t === "polygon" && c.points[0]?.y === 96);
+    expect(road).toBeDefined();
+  });
+
+  it("頭上の表示は人の位置に付いてくる(歩きの前後で位置が変わり、文言は同じ)", () => {
+    const g = playing(5);
+    const badge = (calls: Call[]) => calls.filter((c) => c.t === "text");
+    const first = badge(draw(g));
+    for (let i = 0; i < 4; i++) g.tick(100);
+    const later = badge(draw(g));
+    expect(first.map((c) => (c.t === "text" ? c.text : ""))).toEqual(
+      later.map((c) => (c.t === "text" ? c.text : "")),
+    );
+    const upper = (calls: Call[]) => calls.find((c) => c.t === "text" && c.text === "あと3");
+    const a = upper(first);
+    const b = upper(later);
+    if (a?.t !== "text" || b?.t !== "text") throw new Error("頭上の表示が無い");
+    expect([a.x, a.y]).toEqual([16, 51]);
+    expect(b.x).toBeCloseTo(16 + 48, 6); // 400ms で 48 ドット進む
+    expect(b.y).toBe(51);
+  });
+
+  it("区画に入ってからは、地面 → 奥の花 → 人 → 手前の花の順に戻る", () => {
+    const g = playing(0);
+    for (let i = 0; i < 4; i++) g.tick(100); // 区画0は258msで着く
+    const calls = draw(g).filter((c) => inSlot(c, 8));
+    const person = calls.findIndex((c) => c.t === "sprite" && c.sprite === sprites.side.worker);
+    const grass = calls.findIndex((c) => c.t === "sprite" && c.sprite === sprites.grass);
+    expect(person).toBeGreaterThan(0);
+    expect(grass).toBeGreaterThan(person);
+  });
+
+  it("温室を目指す人も、区画に入る前は手前の道を歩く", () => {
+    const calls = draw(playing(8));
+    expect(indexOfSprite(calls, sprites.walk.worker[0])).toBeGreaterThan(-1);
+  });
+});
+
+describe("吹き出しのポップと区画のずれ", () => {
+  function turnedView(): Session {
+    const s = new Session(
+      seedWhere((x) => {
+        if (x.state.reception.kind !== "elder" || upcoming(x.state)[0]?.kind !== "elder")
+          return false;
+        return true;
+      }),
+    );
+    s.place(3);
+    s.place(4);
+    return s;
+  }
+
+  it("点を1つずつ出し、いちばん新しい点は大きく描く", () => {
+    const s = turnedView();
+    const r = recorder();
+    renderScene(r.painter, buildView(s, 1), 0, { bubble: { dots: 2, scale: 1.5 } });
+    const base = r.calls.filter((c) => c.t === "sprite" && c.sprite === sprites.bubbleBase);
+    expect(base).toHaveLength(1);
+    expect(r.calls.some((c) => c.t === "sprite" && c.sprite === sprites.bubble)).toBe(false);
+    const dots = r.calls.filter((c) => c.t === "polygon" && c.color === "#2b2a35");
+    expect(dots).toHaveLength(2);
+    const w = (c: Call | undefined): number =>
+      c?.t === "polygon" ? (c.points[1]?.x ?? 0) - (c.points[0]?.x ?? 0) : 0;
+    expect([w(dots[0]), w(dots[1])]).toEqual([2, 3]);
+  });
+
+  it("点が揃って元の大きさなら、完成形の絵を1枚だけ描く", () => {
+    const s = turnedView();
+    const r = recorder();
+    renderScene(r.painter, buildView(s, 1), 0, { bubble: { dots: 3, scale: 1 } });
+    expect(r.calls.filter((c) => c.t === "sprite" && c.sprite === sprites.bubble)).toHaveLength(1);
+  });
+
+  it("文字は変わらない(点は絵で、文字列を足さない)", () => {
+    const s = turnedView();
+    const r = recorder();
+    renderScene(r.painter, buildView(s, 1), 0, { bubble: { dots: 1, scale: 1.25 } });
+    expect(
+      r.calls.filter((c) => c.t === "text").map((c) => (c.t === "text" ? c.text : "")),
+    ).not.toContain("……");
+  });
+
+  it("ずれを指定した区画だけが、そのぶん動いて描かれる", () => {
+    const s = new Session(5);
+    s.place(2);
+    const base = recorder();
+    renderScene(base.painter, buildView(s, 1));
+    const moved = recorder();
+    renderScene(moved.painter, buildView(s, 1), 0, { shifts: { 2: { dx: 1, dy: 1 } } });
+    const a = base.calls.find((c) => c.t === "polygon" && c.points[0]?.x === 72);
+    const b = moved.calls.find((c) => c.t === "polygon" && c.points[0]?.x === 73);
+    if (a?.t !== "polygon" || b?.t !== "polygon") throw new Error("地面が無い");
+    expect(b.points[0]?.y).toBe((a.points[0]?.y ?? 0) + 1);
+    // 隣の区画は動かない
+    expect(moved.calls.some((c) => c.t === "polygon" && c.points[0]?.x === 40)).toBe(true);
+    expect(moved.calls.some((c) => c.t === "polygon" && c.points[0]?.x === 41)).toBe(false);
   });
 });

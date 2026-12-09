@@ -54,17 +54,55 @@ function paletteOf(kind: VisitorKind): (string | null)[] {
 const FX = 15;
 const FY = 29;
 
+/** 脚の形。立ち姿と、歩きの2コマ(前後に開く、すれ違う)。 */
+type Legs = "stand" | "open" | "pass";
+
+function drawLegs(c: Canvas, legs: Legs): void {
+  const fx = FX;
+  const fy = FY;
+  if (legs === "stand") {
+    c.rect(fx - 3, fy - 7, 2, 7, PANTS).rect(fx + 1, fy - 7, 2, 7, PANTS);
+    c.rect(fx - 4, fy - 1, 3, 1, SHOE).rect(fx + 1, fy - 1, 3, 1, SHOE);
+  } else if (legs === "open") {
+    c.rect(fx - 5, fy - 7, 2, 7, PANTS).rect(fx + 3, fy - 7, 2, 7, PANTS);
+    c.rect(fx - 6, fy - 1, 3, 1, SHOE).rect(fx + 3, fy - 1, 3, 1, SHOE);
+  } else {
+    c.rect(fx - 1, fy - 7, 3, 7, PANTS);
+    c.rect(fx - 2, fy - 1, 5, 1, SHOE);
+  }
+}
+
+/**
+ * 肩をすくめた1コマ。横向きの立ち姿から、頭の部分を1ドット下げ、肩を持ち上げる。
+ * 姿勢の切り替えだけで、しゃがまない。
+ */
+function shrug(base: Sprite): Sprite {
+  const c = new Canvas(32, 32);
+  const w = base.width;
+  const headRows = FY - 17; // この行より上が頭
+  for (let y = headRows; y < 32; y++) {
+    for (let x = 0; x < w; x++) c.rect(x, y, 1, 1, base.pixels[y * w + x] as number);
+  }
+  c.rect(FX - 4, FY - 17, 9, 1, COAT); // 持ち上がった肩
+  for (let y = 0; y < headRows; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = base.pixels[y * w + x] as number;
+      if (p !== 0) c.rect(x, y + 1, 1, 1, p);
+    }
+  }
+  return c.done(base.palette);
+}
+
 /**
  * 横向き(右向き)で摘む姿。立ったまま少し前かがみで、かごとはさみを持つ。
  * 種類ごとに持ち物や髪の形が違う。
  */
-function side(kind: VisitorKind): Sprite {
+function side(kind: VisitorKind, legs: Legs = "stand"): Sprite {
   const c = new Canvas(32, 32);
   const fx = FX;
   const fy = FY;
   if (kind === "student") c.rect(fx - 8, fy - 17, 4, 9, ACCENT); // リュック
-  c.rect(fx - 3, fy - 7, 2, 7, PANTS).rect(fx + 1, fy - 7, 2, 7, PANTS); // 脚
-  c.rect(fx - 4, fy - 1, 3, 1, SHOE).rect(fx + 1, fy - 1, 3, 1, SHOE);
+  drawLegs(c, legs);
   c.rect(fx - 3, fy - 16, 8, 10, COAT).rect(fx - 4, fy - 15, 1, 8, OL); // 胴(前かがみ)
   c.rect(fx - 1, fy - 23, 6, 6, SKIN).rect(fx - 2, fy - 24, 6, 3, HAIR); // 頭と髪
   c.rect(fx + 4, fy - 21, 1, 1, OL); // 目
@@ -117,15 +155,16 @@ function front(kind: VisitorKind): Sprite {
   return c.done(paletteOf(kind));
 }
 
-/** 「……」の吹き出し。 */
-function bubble(): Sprite {
+/** 「……」の吹き出し。点が入った完成形と、点のない土台(点は1つずつ出すので別に描く)。 */
+function bubble(withDots: boolean): Sprite {
+  const dots = withDots ? "1112211122111221111" : "1111111111111111111";
   return fromRows(
     [
       ".11111111111111111.",
       "1111111111111111111",
       "1111111111111111111",
-      "1112211122111221111",
-      "1112211122111221111",
+      dots,
+      dots,
       "1111111111111111111",
       ".11111111111111111.",
       "......1111111......",
@@ -137,6 +176,13 @@ function bubble(): Sprite {
 }
 
 const SIDE = Object.fromEntries(VISITOR_KINDS.map((k) => [k, side(k)])) as Record<
+  VisitorKind,
+  Sprite
+>;
+const WALK = Object.fromEntries(
+  VISITOR_KINDS.map((k) => [k, [side(k, "open"), side(k, "pass")] as const]),
+) as Record<VisitorKind, readonly [Sprite, Sprite]>;
+const SHRUG = Object.fromEntries(VISITOR_KINDS.map((k) => [k, shrug(SIDE[k])])) as Record<
   VisitorKind,
   Sprite
 >;
@@ -210,7 +256,10 @@ function counter(): Sprite {
 export const sprites = {
   side: SIDE,
   front: FRONT,
-  bubble: bubble(),
+  walk: WALK,
+  shrug: SHRUG,
+  bubble: bubble(true),
+  bubbleBase: bubble(false),
   flowers: FLOWERS,
   grass: grass(),
   greenhouse: greenhouse(),
