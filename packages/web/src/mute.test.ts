@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { MuteKeeper, muteKey, parseMute } from "./mute";
+import { MuteKeeper, muteButtonView, muteKey, parseMute } from "./mute";
 import type { StorageLike } from "./best";
 
 describe("muteKey / parseMute", () => {
@@ -100,5 +100,25 @@ describe("MuteKeeper", () => {
     expect(keeper.toggle()).toBe(true);
     expect(keeper.muted).toBe(true);
     expect(keeper.toggle()).toBe(false);
+  });
+});
+
+describe("muteButtonView", () => {
+  const labels = { soundOn: "音あり", soundOff: "音なし", soundLabel: "音を止める" };
+
+  it("音なしのとき、文字は音なし・aria-pressed は true", () => {
+    expect(muteButtonView(true, labels)).toEqual({
+      text: "音なし",
+      label: "音を止める",
+      pressed: "true",
+    });
+  });
+
+  it("音ありのとき、文字は音あり・aria-pressed は false", () => {
+    expect(muteButtonView(false, labels)).toEqual({
+      text: "音あり",
+      label: "音を止める",
+      pressed: "false",
+    });
   });
 });

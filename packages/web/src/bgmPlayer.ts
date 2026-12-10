@@ -81,7 +81,7 @@ export class BgmPlayer {
         const ctx = this.#create();
         if (ctx === null) return;
         const master = ctx.createGain();
-        master.gain.value = this.#target();
+        master.gain.setValueAtTime(this.#target(), ctx.currentTime);
         master.connect(ctx.destination);
         this.#ctx = ctx;
         this.#master = master;
@@ -107,7 +107,7 @@ export class BgmPlayer {
     this.#cutRun();
     try {
       const gain = ctx.createGain();
-      gain.gain.value = 1;
+      gain.gain.setValueAtTime(1, ctx.currentTime);
       gain.connect(master);
       this.#run = { gain, origin: ctx.currentTime, nextFrom: ctx.currentTime };
     } catch {
@@ -143,7 +143,6 @@ export class BgmPlayer {
       master.gain.cancelScheduledValues(now);
       master.gain.setValueAtTime(master.gain.value, now);
       master.gain.linearRampToValueAtTime(this.#target(), now + MUTE_RAMP_SEC);
-      master.gain.value = this.#target();
     });
   }
 

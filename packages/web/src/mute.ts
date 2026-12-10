@@ -45,3 +45,24 @@ export class MuteKeeper {
     return this.#muted;
   }
 }
+
+export interface MuteLabels {
+  readonly soundOn: string;
+  readonly soundOff: string;
+  readonly soundLabel: string;
+}
+
+export interface MuteButtonView {
+  readonly text: string;
+  readonly label: string;
+  readonly pressed: string;
+}
+
+/** 音のボタン 1 つ分の表示。3 か所とも同じ値を使うので、DOM に触れずここで決める。 */
+export function muteButtonView(muted: boolean, labels: MuteLabels): MuteButtonView {
+  return {
+    text: muted ? labels.soundOff : labels.soundOn,
+    label: labels.soundLabel,
+    pressed: String(muted),
+  };
+}

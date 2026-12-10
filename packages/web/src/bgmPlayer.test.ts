@@ -9,9 +9,22 @@ interface Call {
 }
 
 class FakeParam implements ParamLike {
-  value = 0;
   calls: Call[] = [];
+  #value = 0;
+  readonly #now: () => number;
+  constructor(now: () => number = () => 0) {
+    this.#now = now;
+  }
+  get value(): number {
+    return this.#value;
+  }
+  /** Web Audio の仕様どおり、代入は setValueAtTime(値, 現在時刻) と同じ自動化イベントになる。 */
+  set value(v: number) {
+    this.#value = v;
+    this.calls.push({ kind: "set", value: v, time: this.#now() });
+  }
   setValueAtTime(value: number, time: number): void {
+    this.#value = value;
     this.calls.push({ kind: "set", value, time });
   }
   linearRampToValueAtTime(value: number, time: number): void {
@@ -36,7 +49,11 @@ class FakeNode {
   }
 }
 class FakeGain extends FakeNode {
-  gain = new FakeParam();
+  gain: FakeParam;
+  constructor(now: () => number = () => 0) {
+    super();
+    this.gain = new FakeParam(now);
+  }
 }
 class FakeOsc extends FakeNode {
   type = "";
@@ -74,7 +91,7 @@ class FakeCtx {
     return Promise.resolve();
   }
   createGain(): FakeGain {
-    const g = new FakeGain();
+    const g = new FakeGain(() => this.currentTime);
     this.gains.push(g);
     return g;
   }
@@ -298,7 +315,8 @@ describe("予約", () => {
     expect(ctx!.oscs.length).toBeGreaterThan(10);
     for (const o of ctx!.oscs) {
       expect(["sine", "triangle"]).toContain(o.type);
-      expect(o.frequency.calls).toEqual([]);
+      // 代入(= 初期値の設定 1 回)だけで、ramp や目標への移動は無い。
+      expect(o.frequency.calls.map((c) => c.kind)).toEqual(["set"]);
       expect(o.frequency.value).toBeGreaterThan(50);
       expect(o.stopped!).toBeGreaterThan(o.started!);
     }
@@ -370,6 +388,26 @@ describe("親ゲインとミュート", () => {
     expect(ramp.value).toBe(0);
     expect(ramp.time!).toBeCloseTo(3.05, 9);
     expect(calls.some((c) => c.kind === "exp")).toBe(false);
+  });
+
+  it("切り替えの列は「現在値 → 目標への ramp」で終わる(値の代入で ramp を平らにしない)", () => {
+    const { ctx, player } = setup();
+    ctx!.currentTime = 3;
+    player.unlock();
+    ctx!.currentTime = 4;
+    player.setMuted(true);
+    const calls = ctx!.gains[0]!.gain.calls;
+    const tail = calls.slice(calls.map((c) => c.kind).lastIndexOf("cancel") + 1);
+    expect(tail).toEqual([
+      { kind: "set", value: 0.12, time: 4 },
+      { kind: "linear", value: 0, time: 4.05 },
+    ]);
+    ctx!.currentTime = 5;
+    player.setMuted(false);
+    const tail2 = calls.slice(calls.map((c) => c.kind).lastIndexOf("cancel") + 1);
+    expect(tail2.map((c) => c.kind)).toEqual(["set", "linear"]);
+    expect(tail2[0]!.time).toBe(5);
+    expect(tail2[1]).toEqual({ kind: "linear", value: 0.12, time: 5.05 });
   });
 
   it("鳴らし始める前に setMuted() しても落ちず、あとの unlock() に反映される", () => {

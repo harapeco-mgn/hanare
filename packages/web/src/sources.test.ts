@@ -196,6 +196,6 @@ describe("音のボタン(index.html)", () => {
     expect(main).toMatch(/mute-bar/);
     expect(main).toMatch(/mute-result/);
     expect(main).toMatch(/aria-pressed/);
-    expect(main).toMatch(/texts\.soundLabel/);
+    expect(main).toMatch(/muteButtonView\(muted, texts\)/);
   });
 });

@@ -10,7 +10,7 @@ import { shareClick, siteUrl } from "../share";
 import { texts } from "../texts";
 import { emptySlots } from "../view";
 import { bgmPlan } from "../bgm";
-import { MuteKeeper } from "../mute";
+import { MuteKeeper, muteButtonView } from "../mute";
 import { createBgm } from "./audio";
 import { canvasPainter } from "./canvasPainter";
 import { browserStorage } from "./storage";
@@ -53,10 +53,11 @@ const muteButtons = [el("mute-title"), el("mute-bar"), el("mute-result")];
 /** 3 か所の音のボタンを、同じ状態に揃える。 */
 function syncMute(): void {
   const muted = muteKeeper.muted;
+  const view = muteButtonView(muted, texts);
   for (const button of muteButtons) {
-    button.textContent = muted ? texts.soundOff : texts.soundOn;
-    button.setAttribute("aria-label", texts.soundLabel);
-    button.setAttribute("aria-pressed", String(muted));
+    button.textContent = view.text;
+    button.setAttribute("aria-label", view.label);
+    button.setAttribute("aria-pressed", view.pressed);
   }
 }
 syncMute();

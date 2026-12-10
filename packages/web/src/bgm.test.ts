@@ -97,6 +97,19 @@ describe("notesInWindow", () => {
     expect(notesInWindow(1e-9, LOOP_SEC / 4).every((n) => n.startSec >= 1e-9)).toBe(true);
   });
 
+  it("窓の幅は 3600 秒ちょうどまで通常、超えると空", () => {
+    expect(notesInWindow(0, 3600).length).toBeGreaterThan(0);
+    expect(notesInWindow(100, 3700).length).toBeGreaterThan(0);
+    expect(notesInWindow(0, 3600.001)).toEqual([]);
+    expect(notesInWindow(100, 3700.5)).toEqual([]);
+  });
+
+  it("時刻の上限は 1e7 秒ちょうどまで通常、超えると空", () => {
+    expect(notesInWindow(1e7 - 10, 1e7).length).toBeGreaterThan(0);
+    expect(notesInWindow(1e7 - 10, 1e7 + 1)).toEqual([]);
+    expect(notesInWindow(1e7 + 1, 1e7 + 2)).toEqual([]);
+  });
+
   it("周波数は MIDI 番号から決まり、旋律の最初の音は 64 番(約 329.63Hz)", () => {
     const first = notesInWindow(0, 1e-6).find((n) => n.wave === "triangle")!;
     expect(first.hz).toBeCloseTo(329.6276, 3);
