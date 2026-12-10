@@ -108,3 +108,94 @@ describe("index.html の走査", () => {
     expect(color?.toLowerCase()).not.toBe(background?.toLowerCase());
   });
 });
+
+describe("音(BGM)の走査", () => {
+  const body = (path: string): string => sources.find(([p]) => p === path)?.[1] ?? "";
+  const code = (path: string): string => withoutComments(body(path));
+
+  it("音の新規ファイルが走査の対象に入っている(空振り防止)", () => {
+    const names = sources.map(([p]) => p);
+    for (const n of ["./bgm.ts", "./bgmPlayer.ts", "./mute.ts", "./dom/audio.ts"])
+      expect(names).toContain(n);
+  });
+
+  it("AudioContext・visibilitychange・document.hidden は dom/ の中だけ", () => {
+    for (const [path, text] of sources) {
+      if (path.startsWith("./dom/")) continue;
+      expect(withoutComments(text), path).not.toMatch(
+        /AudioContext|visibilitychange|\.hidden\b.*document|document\s*\.\s*hidden/,
+      );
+    }
+    expect(code("./dom/audio.ts")).toMatch(/AudioContext/);
+    expect(code("./dom/main.ts")).toMatch(/visibilitychange/);
+  });
+
+  it("音色は三角波と正弦波だけで、ノイズ・バッファ・フィルター・周波数の滑りは使わない", () => {
+    for (const path of ["./bgm.ts", "./bgmPlayer.ts", "./dom/audio.ts"]) {
+      expect(code(path), path).not.toMatch(
+        /createBuffer|createBiquadFilter|BufferSource|"square"|"sawtooth"|exponentialRamp|setTargetAtTime/,
+      );
+    }
+    expect(code("./bgmPlayer.ts")).not.toMatch(/frequency\s*\.\s*(linear|exponential|setTarget)/);
+    expect(code("./bgm.ts")).toMatch(/"triangle"/);
+    expect(code("./bgm.ts")).toMatch(/"sine"/);
+  });
+
+  it("「はじめる」の処理は、ゲームの開始が先で、音はあと", () => {
+    const main = code("./dom/main.ts");
+    const handler = main.match(
+      /startButton\.addEventListener\("click", \(\) => \{([\s\S]*?)\n\}\);/,
+    )?.[1];
+    expect(handler).toBeTruthy();
+    const start = (handler ?? "").indexOf("game.start()");
+    const sound = (handler ?? "").indexOf("bgm.unlock()");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(sound).toBeGreaterThan(start);
+    expect((handler ?? "").indexOf("bgm.startRun()")).toBeGreaterThan(sound);
+  });
+
+  it("順序の確認は、逆にすると落ちる(変異)", () => {
+    const swapped = `startButton.addEventListener("click", () => {\n  bgm.unlock();\n  game.start();\n});`;
+    const handler =
+      swapped.match(/startButton\.addEventListener\("click", \(\) => \{([\s\S]*?)\n\}\);/)?.[1] ??
+      "";
+    expect(handler.indexOf("bgm.unlock()")).toBeLessThan(handler.indexOf("game.start()"));
+  });
+
+  it("「もう一度」でも鳴らし直し、終わりで止め、画面が裏に回ったら知らせる(1 回ずつ登録)", () => {
+    const main = code("./dom/main.ts");
+    const again =
+      main.match(/againButton\.addEventListener\("click", \(\) => \{([\s\S]*?)\n\}\);/)?.[1] ?? "";
+    expect(again).toMatch(/bgm\.unlock\(\)/);
+    expect(again).toMatch(/bgm\.startRun\(\)/);
+    expect(main).toMatch(/bgm\.stopRun\(/);
+    expect(main.match(/visibilitychange/g)?.length).toBe(1);
+    expect(main.match(/bgm\.setHidden\(/g)?.length).toBe(1);
+  });
+});
+
+describe("音のボタン(index.html)", () => {
+  const h = html ?? "";
+
+  it("button が 3 か所。タイトルは「はじめる」の次、プレイ中は「待たせる」の次、結果は「Xに投稿」の次", () => {
+    expect(h).toMatch(/id="start"[^>]*><\/button>\s*<button id="mute-title"[^>]*type="button"/);
+    expect(h).toMatch(/id="wait"[^>]*><\/button>\s*<button id="mute-bar"[^>]*type="button"/);
+    expect(h).toMatch(/id="share"[^>]*><\/button>\s*<button id="mute-result"[^>]*type="button"/);
+    expect(h.match(/<button id="mute-/g)?.length).toBe(3);
+  });
+
+  it("専用の色を足さず、押す面は 44px 以上(button の min-height が効く)", () => {
+    expect(h).not.toMatch(/#mute|\.mute\s*\{/);
+    expect(h).toMatch(/(?:^|\s)button \{[^}]*min-height: 44px/);
+    expect(h).toMatch(/button \{[^}]*color: #2b2a35/);
+  });
+
+  it("音のボタンの aria-pressed を 3 か所とも同じ値にする処理が main.ts にある", () => {
+    const main = withoutComments(sources.find(([p]) => p === "./dom/main.ts")?.[1] ?? "");
+    expect(main).toMatch(/mute-title/);
+    expect(main).toMatch(/mute-bar/);
+    expect(main).toMatch(/mute-result/);
+    expect(main).toMatch(/aria-pressed/);
+    expect(main).toMatch(/muteButtonView\(muted, texts\)/);
+  });
+});

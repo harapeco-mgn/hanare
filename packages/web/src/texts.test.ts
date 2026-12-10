@@ -20,6 +20,13 @@ describe("文字列", () => {
     expect(texts.start).toBe("はじめる");
   });
 
+  it("音のボタンの文字は、見える文字と aria-label で固定", () => {
+    expect(texts.soundOn).toBe("音あり");
+    expect(texts.soundOff).toBe("音なし");
+    expect(texts.soundLabel).toBe("音を止める");
+    expect(allTexts()).toEqual(expect.arrayContaining(["音あり", "音なし", "音を止める"]));
+  });
+
   it("画面に出す全文字列に、避ける言葉が無い", () => {
     for (const text of allTexts()) {
       for (const word of ["隣", "水", "しずく"]) expect(text, text).not.toContain(word);
