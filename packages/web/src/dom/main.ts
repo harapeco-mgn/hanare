@@ -6,6 +6,7 @@ import { Game, type Stage } from "../progress";
 import { resultText } from "../result";
 import { renderField, renderHud, renderScene } from "../scene";
 import { chooseSeed, randomSeed } from "../seed";
+import { shareClick, siteUrl } from "../share";
 import { texts } from "../texts";
 import { emptySlots } from "../view";
 import { canvasPainter } from "./canvasPainter";
@@ -30,10 +31,15 @@ const hud = el<HTMLCanvasElement>("hud");
 const scene = el<HTMLCanvasElement>("scene");
 const waitButton = el<HTMLButtonElement>("wait");
 const againButton = el<HTMLButtonElement>("again");
+const shareButton = el<HTMLButtonElement>("share");
 const startButton = el<HTMLButtonElement>("start");
 const result = el("result");
 const title = el("title");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+// 開くサイトの URL は今の場所から取る。使えない場所(file: など)ではボタンを隠す。
+const shareSite = siteUrl(location.href);
+shareButton.hidden = shareSite === null;
 
 const best = new BestKeeper(browserStorage(), RULE_VERSION);
 let lastBest: BestResult = { best: null, improved: false };
@@ -138,6 +144,7 @@ function syncResult(motion: boolean): void {
     againButton.focus();
   }
   againButton.setAttribute("aria-disabled", String(!timing.againEnabled));
+  shareButton.setAttribute("aria-disabled", String(!timing.againEnabled));
 }
 
 function frame(now: number): void {
@@ -175,7 +182,18 @@ startButton.addEventListener("click", () => {
 againButton.addEventListener("click", () => {
   if (game.again(reduced.matches)) dirty = true;
 });
+shareButton.addEventListener("click", () => {
+  const served = game.session?.state.served;
+  if (game.stage !== "ended" || served === undefined) return;
+  shareClick(
+    (url, target, features) => window.open(url, target, features),
+    game.timing(reduced.matches).againEnabled,
+    served,
+    shareSite,
+  );
+});
 againButton.textContent = texts.again;
+shareButton.textContent = texts.share;
 startButton.textContent = texts.start;
 el("title-name-text").textContent = texts.title;
 el("title-ruby").textContent = texts.titleRuby;

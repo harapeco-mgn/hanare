@@ -90,6 +90,14 @@ describe("index.html の走査", () => {
     expect(html).toMatch(/<ruby>[\s\S]*<rt id="title-ruby">/);
   });
 
+  it("「Xに投稿」は button で、もう一度の次(Tab 順)。専用の色を足さない", () => {
+    expect(html).toMatch(/id="again"[\s\S]*<button id="share" type="button"[^>]*hidden/);
+    expect(html).not.toMatch(/#share\s*\{/);
+    expect(html).toMatch(/#actions \{[^}]*flex-wrap: wrap/);
+    expect(html).toMatch(/#actions button \{[^}]*min-width: 44px/);
+    expect(html).toMatch(/button \{[^}]*color: #2b2a35/);
+  });
+
   it("ボタンの文字色は背景色と別の、明示した色(白い覆いの中で白地に白にならない)", () => {
     const rule = (html ?? "").match(/(?:^|\s)button \{([^}]*)\}/)?.[1] ?? "";
     const color = rule.match(/(?:^|[;\s])color:\s*([^;\s]+)/)?.[1];
