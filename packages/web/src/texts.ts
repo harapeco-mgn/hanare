@@ -15,6 +15,8 @@ export const texts = {
   endExhausted: "苦情",
   served: (n: number): string => `摘み終えた人 ${n}人`,
   again: "もう一度",
+  share: "Xに投稿",
+  shareTitle: "花れ離れ 〜男たちの暗黙の了解〜",
   bodyTimeout: "待ちくたびれて帰ってしまった",
   bodyExhausted: "みんな帰ってしまった",
   best: (n: number): string => `ベスト ${n}人`,

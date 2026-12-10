@@ -102,6 +102,15 @@
       button[aria-disabled="true"] {
         opacity: 0.4;
       }
+      #actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+      #actions button {
+        min-width: 44px;
+      }
       #scroller {
         max-width: 100%;
         overflow-x: auto;
@@ -135,7 +144,10 @@
         <span id="served"></span>
         <span id="best" hidden></span>
         <span id="best-updated" hidden></span>
-        <button id="again" type="button" aria-disabled="true"></button>
+        <div id="actions">
+          <button id="again" type="button" aria-disabled="true"></button>
+          <button id="share" type="button" aria-disabled="true" hidden></button>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/dom/main.ts"></script>
