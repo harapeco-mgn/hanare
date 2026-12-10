@@ -9,6 +9,9 @@ import { chooseSeed, randomSeed } from "../seed";
 import { shareClick, siteUrl } from "../share";
 import { texts } from "../texts";
 import { emptySlots } from "../view";
+import { bgmPlan } from "../bgm";
+import { MuteKeeper } from "../mute";
+import { createBgm } from "./audio";
 import { canvasPainter } from "./canvasPainter";
 import { browserStorage } from "./storage";
 
@@ -41,7 +44,22 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const shareSite = siteUrl(location.href);
 shareButton.hidden = shareSite === null;
 
-const best = new BestKeeper(browserStorage(), RULE_VERSION);
+const storage = browserStorage();
+const best = new BestKeeper(storage, RULE_VERSION);
+const muteKeeper = new MuteKeeper(storage);
+const bgm = createBgm(muteKeeper.muted);
+const muteButtons = [el("mute-title"), el("mute-bar"), el("mute-result")];
+
+/** 3 か所の音のボタンを、同じ状態に揃える。 */
+function syncMute(): void {
+  const muted = muteKeeper.muted;
+  for (const button of muteButtons) {
+    button.textContent = muted ? texts.soundOff : texts.soundOn;
+    button.setAttribute("aria-label", texts.soundLabel);
+    button.setAttribute("aria-pressed", String(muted));
+  }
+}
+syncMute();
 let lastBest: BestResult = { best: null, improved: false };
 // 最初の種だけ ?seed= が効く(開発サーバーのとき)。以後は乱数。
 let firstSeed: number | null = chooseSeed(location.search, import.meta.env.DEV);
@@ -125,6 +143,10 @@ function syncStage(stage: Stage, dark: number): void {
     app.dataset.stage = stage;
     title.hidden = stage !== "title";
     if (stage === "title") showTitle();
+    if (stage === "ended") {
+      const plan = bgmPlan({ stage, muted: muteKeeper.muted, hidden: false, reason: game.reason });
+      bgm.stopRun(plan.fadeSec);
+    }
     if (stage !== "ended") {
       result.hidden = true;
       resultShown = false;
@@ -177,10 +199,25 @@ waitButton.addEventListener("click", () => {
   if (game.wait()) dirty = true;
 });
 startButton.addEventListener("click", () => {
-  if (game.start()) dirty = true;
+  if (game.start()) {
+    dirty = true;
+    bgm.unlock();
+    bgm.startRun();
+  }
 });
+for (const button of muteButtons) {
+  button.addEventListener("click", () => {
+    bgm.setMuted(muteKeeper.toggle());
+    syncMute();
+  });
+}
+document.addEventListener("visibilitychange", () => bgm.setHidden(document.hidden));
 againButton.addEventListener("click", () => {
-  if (game.again(reduced.matches)) dirty = true;
+  if (game.again(reduced.matches)) {
+    dirty = true;
+    bgm.unlock();
+    bgm.startRun();
+  }
 });
 shareButton.addEventListener("click", () => {
   const served = game.session?.state.served;

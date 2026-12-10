@@ -24,6 +24,9 @@ export const texts = {
   titleRuby: "はなればなれ",
   titleSub: "〜男たちの暗黙の了解〜",
   start: "はじめる",
+  soundOn: "音あり",
+  soundOff: "音なし",
+  soundLabel: "音を止める",
 };
 
 /** テストが全文字列を集めるための一覧(関数は代表の数で呼ぶ)。 */
