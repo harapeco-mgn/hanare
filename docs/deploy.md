@@ -153,15 +153,19 @@ terraform plan  -var bucket_name=<画面用バケット名> -var aws_region=<リ
 
 ```sh
 git switch main && git pull
-scripts/deploy-web.sh --dry-run <画面用バケット名> <配信ID>   # 先に宛先を確かめる(何も実行しない)
-BUCKET=<画面用バケット名> DIST_ID=<配信ID> scripts/deploy-web.sh
+scripts/deploy-web.sh --dry-run <画面用バケット名> <配信ID> https://<domain_name>   # 先に宛先を確かめる(何も実行しない)
+BUCKET=<画面用バケット名> DIST_ID=<配信ID> SITE_URL=https://<domain_name> scripts/deploy-web.sh
 ```
 
-引数でも環境変数でも渡せる(引数が優先)。どちらかが未設定なら、何も実行せず終了する。実行前に必ず `宛先: <バケット> / <配信ID>` を表示する(`--dry-run` でも同じ)。**前に使った `BUCKET` / `DIST_ID` が環境変数に残っていないか、先にこの表示で確認する**(確認の入力は求めない。自動化で使えなくなるため)。やることは次の順:
+3 つ目の引数 `<サイトURL>`(または環境変数 `SITE_URL`。引数が優先)は、共有カード(OGP)の `og:url`・`og:image` を絶対 URL にするために使う。値は `terraform output domain_name` の `https://` を付けたもの。スクリプトは terraform も aws も呼んで調べない。`https://` で始まり、ホスト部が英数字と `.` `-` だけで、パスなし(末尾の `/` は可)でなければ、何も実行せず非0で終わる。未指定でも警告を出して続ける(その場合 `og:url`・`og:image` は入らない)。ビルドには指定があるときだけ `VITE_SITE_URL` として渡し、無いときはシェルに残った値も渡さない。
+
+引数でも環境変数でも渡せる(引数が優先)。どちらかが未設定なら、何も実行せず終了する。実行前に必ず `宛先: <バケット> / <配信ID>` と `サイトURL: <URL または なし>` を表示する(`--dry-run` でも同じ)。**前に使った `BUCKET` / `DIST_ID` が環境変数に残っていないか、先にこの表示で確認する**(確認の入力は求めない。自動化で使えなくなるため)。やることは次の順:
 
 1. `pnpm --filter @hanare/web build`
 2. `aws s3 sync packages/web/dist s3://<バケット> --delete`
 3. `aws cloudfront create-invalidation --distribution-id <配信ID> --paths "/*"`
+
+共有カードの画像は `packages/web/public/ogp-v1.png`(`pnpm --filter @hanare/web ogp` で作り直せる)。絵を変えるときは `ogp-v2.png` のように改名し、`packages/web/src/ogp/inject.ts` の `OGP_IMAGE_FILE` も合わせる(X は画像を URL ごとに長く覚えているため)。
 
 ビルド後に `packages/web/dist/index.html` が無ければ、`aws` を呼ばずに非0で終わる(空の `dist` で `--delete` して全消しするのを防ぐ)。`--dry-run` はビルドしないので、この確認も飛ばす。
 
@@ -176,7 +180,18 @@ pnpm --filter @hanare/web build
 grep -nE '(src|href)="/' packages/web/dist/index.html   # 何も出なければ OK(終了コード 1)
 ```
 
+サイトURL を渡したビルドの確認(`VITE_SITE_URL` なしでは `og:url`・`og:image` が出ないこと、あると出ること):
+
+```sh
+pnpm --filter @hanare/web build && grep -c 'og:image' packages/web/dist/index.html          # 未設定: 0
+VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:' packages/web/dist/index.html
+```
+
 公開後:
+
+- `curl -I https://<domain_name>/ogp-v1.png` が 200 で `content-type: image/png`。
+- `curl -s https://<domain_name>/ | grep -i og:` の `og:url`・`og:image` が、正しい絶対 URL(`https://<domain_name>/` と `https://<domain_name>/ogp-v1.png`)。
+- X の投稿画面に URL を貼って、題名と画像のカードが出る(投稿はしない)。画像に人がいなくて、場面が分かる要素もないこと。
 
 - `https://<配信ID>.cloudfront.net/` で画面が開き、ゲームが操作できる(スマホ幅も)。
 - S3 の直接 URL は 403。
