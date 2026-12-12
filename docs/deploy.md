@@ -19,8 +19,8 @@
 - 作業用の IAM ユーザーまたはロールを用意する(ルートの鍵は使わない)。
 - リージョンを決める。
 - AWS Budgets に月予算を作り、超えそうならメールで知らせる設定にする。
-- 今回はプランなし(従量課金)で配信する。定額プラン Free は別 ISSUE で扱う(後述「CloudFront の料金プランの方針」)。
-- AWS の無料利用枠(Free Tier)を使っているアカウントかどうかを、自分で確認しておく(Free プランの対象外と書かれているため。別 ISSUE の前提)。
+- プランなし(従量課金)で配信する。定額プラン Free は申し込まない(後述「CloudFront の料金プランの方針」)。
+- AWS の無料利用枠(Free Tier)を使っているアカウントかどうかを、自分で確認しておく(定額プランの対象外と書かれているため)。花れ離れのアカウントは Free Tier であることを、オーナーが確認済み。
 - Terraform の版を確認する。`use_lockfile` が使える版が要る(下記では `>= 1.11` と書いたが、**使える版は人が確認する**)。
 
 ## 2. tfstate 用バケット(`terraform/bootstrap/`)
@@ -200,7 +200,23 @@ VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:
 
 ## CloudFront の料金プランの方針
 
-今回はプランなし(従量課金)で仕上げる。Budgets を先に作ってから `apply` する。定額プラン Free は別 ISSUE で扱う。以下は公開資料で確かめた事実と、未確認の点。
+決定: 花れ離れの AWS アカウントは AWS の無料利用枠(Free Tier)で、公式ドキュメントでは Free Tier のアカウントは定額プランを使えないと書かれている。そのため、**このアカウントでは定額プラン Free を申し込まず、現行の従量課金(プランなし)の構成を変えない**。`aws_pricingplanmanager_subscription` も Terraform に足さない。Budgets を先に作ってから `apply` する点は変わらない。
+
+出典: AWS Pricing Plan Manager ユーザーガイド https://docs.aws.amazon.com/PricingPlanManager/latest/UserGuide/plans.html の "Account Requirements" に "Free Tier accounts cannot use CloudFront Flat-Rate Plans." とある。これは「Free Tier のアカウントは対象外」という条件で、すべてのアカウントが対象外という意味ではない。
+
+今回は不要(やらない・確かめない):
+
+- 定額プランの申し込み、プラン用の Terraform(`aws_pricingplanmanager_subscription`)、AWS プロバイダの版を 6.69.0 以上へ上げる確認。
+- Free プランに必要な WAF の web ACL を足すこと(「有料の WAF は入れない」の方針との相談も要らない)。
+- `*.cloudfront.net` だけで Free プランが使えるかの調査。
+
+将来、再検討する条件(どれかを満たしたとき、別 ISSUE で扱う):
+
+- アカウントが Free Tier でなくなった(有料プランへ移った、など)。移った後も使えるかは、その時点の公式ドキュメントで確かめる。
+- 従量課金の請求が Budgets の予算を継続して超える、または超えそうになった。
+- 独自ドメイン、API、WAF など、定額プランの内容(CDN に WAF・DNS などを含む)が役に立つ構成に広げる。
+
+以下は公開資料で確かめた事実と、再検討するときのための未確認の点。
 
 事実(公開資料):
 
@@ -215,11 +231,11 @@ VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:
   - プランに入っている間は配信を削除できない(先に解約する)。
   - **AWS の無料利用枠(Free Tier)を使っているアカウントは対象外**と書かれている。
 
-未確認(人が確認する):
+未確認(再検討するときに人が確認する。今回は不要):
 
 - `aws_pricingplanmanager_subscription` のドキュメントページと、Free を指定する引数名(issue の例は `plan_tier = "PRO"`)。
 - 使う AWS プロバイダの版が 6.69.0 以上か。人が `terraform init` で確認する(現状の指定は `~> 6.0`)。
-- 自分のアカウントが無料利用枠の対象かどうか。
+- (再検討するとき)その時点でアカウントが Free Tier かどうか。今は Free Tier であることをオーナーが確認済み。
 - `*.cloudfront.net` だけ(独自ドメインなし)で Free プランが使えるか。記載が見つかっていない。
 - Free プランに必要な WAF の web ACL と、CLAUDE.md の「有料の WAF は入れない」との関係(相談事項)。
 
