@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "ogp": "node tools/make-ogp.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
