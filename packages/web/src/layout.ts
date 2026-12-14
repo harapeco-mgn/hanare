@@ -15,6 +15,8 @@ export const PERSON_FOOT = 29;
 /** 道を歩く人の絵の上端(足元が道の中ほど)。歩き出しの横位置は列の左端。 */
 export const WALK_Y = 79;
 export const START_X = 0;
+/** 帰る人が通る道の絵の上端。歩いてくる人より一段手前で、足元(+29)が画面に収まる。 */
+export const EXIT_Y = 88;
 /** 絵の上端がこれ以下になると、足元が区画の中に入る(区画の絵の順で描く)。 */
 export const SLOT_ENTER_Y = SLOT_TOP + SLOT_H - PERSON_FOOT;
 const MARGIN = 8;

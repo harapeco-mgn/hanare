@@ -11,6 +11,10 @@ const all: [string, Sprite][] = [
     [`歩き2コマ目 ${k}`, sprites.walk[k][1]],
     [`肩をすくめた姿 ${k}`, sprites.shrug[k]],
   ]),
+  ...VISITOR_KINDS.flatMap((k): [string, Sprite][] => [
+    [`帰り1コマ目 ${k}`, sprites.leave[k][0]],
+    [`帰り2コマ目 ${k}`, sprites.leave[k][1]],
+  ]),
   ["吹き出し", sprites.bubble],
   ["吹き出しの土台", sprites.bubbleBase],
   ["チューリップ", sprites.flowers.tulip],
@@ -124,6 +128,80 @@ describe("歩きと肩をすくめた姿", () => {
       .filter((i) => i >= 0);
     expect(diff).toHaveLength(12);
     for (const i of diff) expect(sprites.bubbleBase.pixels[i]).toBe(1);
+  });
+});
+
+// 花束の色は花4種の色と茎の緑だけ。人のパレット(13色)の末尾に足す。
+const BOUQUET_COLORS = ["#4f8a3f", "#d94a4a", "#f2d13a", "#e88ab4", "#f0a82a"];
+const PERSON_COLORS = 13;
+const bouquetPixels = (s: Sprite): { x: number; y: number }[] =>
+  s.pixels.flatMap((p, i) => (p >= PERSON_COLORS ? [{ x: i % 32, y: Math.floor(i / 32) }] : []));
+const topRow = (s: Sprite): number => Math.floor(s.pixels.findIndex((p) => p !== 0) / 32);
+
+describe("花束を抱えて帰る姿", () => {
+  it("来訪者6種ぶん、32×32の2コマがあり、パレットは横向きと同じ並びで末尾に花束の色が足される", () => {
+    for (const k of VISITOR_KINDS) {
+      expect(sprites.leave[k]).toHaveLength(2);
+      for (const s of sprites.leave[k]) {
+        expect([s.width, s.height]).toEqual([32, 32]);
+        expect(s.palette.slice(0, PERSON_COLORS)).toEqual(sprites.side[k].palette);
+        expect(s.palette.slice(PERSON_COLORS)).toEqual(
+          sprites.leave[VISITOR_KINDS[0] as (typeof VISITOR_KINDS)[number]][0].palette.slice(
+            PERSON_COLORS,
+          ),
+        );
+        for (const c of s.palette.slice(PERSON_COLORS)) expect(BOUQUET_COLORS).toContain(c);
+      }
+    }
+  });
+
+  it("花束の色に、青系(B が R と G の両方を上回る色)がない", () => {
+    for (const c of sprites.leave.student[0].palette.slice(PERSON_COLORS)) {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt((c ?? "#000000").slice(i, i + 2), 16));
+      expect(b !== undefined && r !== undefined && g !== undefined && b > r && b > g).toBe(false);
+    }
+  });
+
+  it("花束の画素が12以上あり、胴より右(前)・頭より下・足元より上にある", () => {
+    for (const k of VISITOR_KINDS) {
+      for (const s of sprites.leave[k]) {
+        const b = bouquetPixels(s);
+        expect(b.length).toBeGreaterThanOrEqual(12);
+        expect(Math.min(...b.map((p) => p.x))).toBeGreaterThanOrEqual(19);
+        expect(Math.min(...b.map((p) => p.y))).toBeGreaterThanOrEqual(13);
+        expect(Math.max(...b.map((p) => p.y))).toBeLessThan(22);
+      }
+    }
+  });
+
+  it("かごとはさみの色(横向きの 4・5・6 番)の画素がない", () => {
+    for (const k of VISITOR_KINDS) {
+      for (const s of sprites.leave[k]) {
+        for (const p of s.pixels) expect([4, 5, 6]).not.toContain(p);
+      }
+    }
+  });
+
+  it("足元の最下行は立ち姿と同じで、頭の最上行は立ち姿より下がらない", () => {
+    for (const k of VISITOR_KINDS) {
+      for (const s of sprites.leave[k]) {
+        expect(lowestRow(s)).toBe(lowestRow(sprites.side[k]));
+        expect(topRow(s)).toBeLessThanOrEqual(topRow(sprites.side[k]));
+      }
+    }
+  });
+
+  it("2コマは足の形が違い、立ち姿とも違う。6種は互いに違う", () => {
+    for (const k of VISITOR_KINDS) {
+      const [a, b] = sprites.leave[k];
+      expect(FOOT_ROWS(a)).not.toEqual(FOOT_ROWS(b));
+      expect(FOOT_ROWS(a)).not.toEqual(FOOT_ROWS(sprites.side[k]));
+      expect(FOOT_ROWS(b)).not.toEqual(FOOT_ROWS(sprites.side[k]));
+    }
+    const keys = VISITOR_KINDS.map((k) =>
+      JSON.stringify([sprites.leave[k][0].pixels, sprites.leave[k][0].palette]),
+    );
+    expect(new Set(keys).size).toBe(6);
   });
 });
 

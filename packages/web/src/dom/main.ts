@@ -197,7 +197,7 @@ scene.addEventListener("click", (e) => {
   if (placed) dirty = true;
 });
 waitButton.addEventListener("click", () => {
-  if (game.wait()) dirty = true;
+  if (game.wait(reduced.matches)) dirty = true;
 });
 startButton.addEventListener("click", () => {
   if (game.start()) {

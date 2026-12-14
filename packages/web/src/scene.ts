@@ -71,6 +71,10 @@ function spriteOf(figure: Figure): Sprite {
       return sprites.walk[figure.kind][0];
     case "walk1":
       return sprites.walk[figure.kind][1];
+    case "leave0":
+      return sprites.leave[figure.kind][0];
+    case "leave1":
+      return sprites.leave[figure.kind][1];
     case "shrug":
       return sprites.shrug[figure.kind];
     case "front":
@@ -201,7 +205,12 @@ function drawBubble(painter: Painter, slot: number, bubble: BubbleState | undefi
 export function renderScene(painter: Painter, view: View, darkness = 0, fx: SceneFx = {}): void {
   const figures = fx.figures ?? settledFigures(view.slots);
   renderField(painter, view.slots, figures, fx.shifts);
-  for (const f of figures) if (f.layer === "road") painter.sprite(spriteOf(f), f.x, f.y);
+  // 道の上は、歩く人 → 帰る人の順(帰る人は一段手前の道を通る)。
+  const leaving = (f: Figure): boolean => f.look === "leave0" || f.look === "leave1";
+  for (const f of figures)
+    if (f.layer === "road" && !leaving(f)) painter.sprite(spriteOf(f), f.x, f.y);
+  for (const f of figures)
+    if (f.layer === "road" && leaving(f)) painter.sprite(spriteOf(f), f.x, f.y);
   for (const slot of view.slots) {
     if (slot.turned) drawBubble(painter, slot.slot, fx.bubble);
   }

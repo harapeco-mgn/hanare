@@ -1,7 +1,9 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  EXIT_Y,
   PERSON_DY,
+  PERSON_FOOT,
   ROAD_TOP,
   SCENE_H,
   SLOT_ENTER_Y,
@@ -173,5 +175,16 @@ describe("倍率", () => {
 
   it("数でない画面の大きさは2倍", () => {
     expect(scaleFor(NaN, 700)).toBe(2);
+  });
+});
+
+describe("帰り道の配置", () => {
+  it("帰る人の道は、歩いてくる人より一段手前で、足元が画面に収まり、区画の入口より下", () => {
+    expect(WALK_Y).toBe(79);
+    expect(SCENE_H).toBe(120);
+    expect(EXIT_Y).toBe(88);
+    expect(WALK_Y).toBeLessThan(EXIT_Y);
+    expect(EXIT_Y + PERSON_FOOT).toBeLessThan(SCENE_H);
+    expect(EXIT_Y).toBeGreaterThan(SLOT_ENTER_Y);
   });
 });
