@@ -140,6 +140,60 @@ function side(kind: VisitorKind, legs: Legs = "stand"): Sprite {
   return c.done(paletteOf(kind));
 }
 
+// 花束の色(花4種の色と茎の緑)。人のパレットの末尾に足す。
+const BOUQUET_STEM = 13;
+const BOUQUET_RED = 14;
+const BOUQUET_YELLOW = 15;
+const BOUQUET_PINK = 16;
+const BOUQUET_ORANGE = 17;
+const BOUQUET_COLORS = ["#4f8a3f", "#d94a4a", "#f2d13a", "#e88ab4", "#f0a82a"];
+
+/**
+ * 花束を両腕で抱えて帰る姿(右向き)。かごとはさみは持たない。
+ * 立ったまま胸の前で花束を抱え、脚は歩きの2コマ(前後に開く、すれ違う)。
+ */
+function leave(kind: VisitorKind, legs: Legs): Sprite {
+  const c = new Canvas(32, 32);
+  const fx = FX;
+  const fy = FY;
+  if (kind === "student") c.rect(fx - 8, fy - 17, 4, 9, ACCENT); // リュック
+  drawLegs(c, legs);
+  c.rect(fx - 3, fy - 16, 8, 10, COAT).rect(fx - 4, fy - 15, 1, 8, OL); // 胴
+  c.rect(fx - 1, fy - 23, 6, 6, SKIN).rect(fx - 2, fy - 24, 6, 3, HAIR); // 頭と髪
+  c.rect(fx + 4, fy - 21, 1, 1, OL); // 目
+  // 花束: 上に花、下に茎。胸の前(胴の右)に抱える。
+  c.rect(fx + 4, fy - 16, 2, 2, BOUQUET_RED).rect(fx + 6, fy - 16, 2, 2, BOUQUET_YELLOW);
+  c.rect(fx + 5, fy - 14, 2, 2, BOUQUET_PINK).rect(fx + 7, fy - 14, 2, 2, BOUQUET_ORANGE);
+  c.rect(fx + 5, fy - 12, 4, 4, BOUQUET_STEM);
+  // 両腕で抱える(袖と手)
+  c.rect(fx + 1, fy - 12, 5, 2, COAT).rect(fx + 4, fy - 10, 5, 2, COAT);
+  c.rect(fx + 6, fy - 12, 1, 2, SKIN).rect(fx + 9, fy - 10, 1, 2, SKIN);
+  switch (kind) {
+    case "student":
+      c.rect(fx - 2, fy - 24, 7, 1, ACCENT); // 帽子のつば
+      break;
+    case "worker":
+      c.rect(fx + 3, fy - 15, 1, 3, ACCENT); // ネクタイ
+      c.rect(fx - 3, fy - 16, 8, 1, WHITE); // えり
+      break;
+    case "elder":
+      c.rect(fx - 2, fy - 24, 6, 2, HAIR); // 薄い髪
+      break;
+    case "phone":
+      c.rect(fx + 1, fy - 22, 2, 4, ACCENT); // 耳のそばの機器
+      break;
+    case "scroll":
+      c.rect(fx + 2, fy - 20, 3, 1, HAIR); // うつむき気味の前髪
+      break;
+    case "hanami":
+      c.rect(fx - 2, fy - 21, 7, 1, ACCENT); // はちまき
+      c.rect(fx + 2, fy - 19, 2, 1, PINK); // ほほ
+      c.rect(fx - 2, fy - 26, 2, 2, ACCENT); // 頭の花
+      break;
+  }
+  return c.done([...paletteOf(kind), ...BOUQUET_COLORS]);
+}
+
 /** 振り向いて正面を向いた姿。 */
 function front(kind: VisitorKind): Sprite {
   const c = new Canvas(32, 32);
@@ -181,6 +235,9 @@ const SIDE = Object.fromEntries(VISITOR_KINDS.map((k) => [k, side(k)])) as Recor
 >;
 const WALK = Object.fromEntries(
   VISITOR_KINDS.map((k) => [k, [side(k, "open"), side(k, "pass")] as const]),
+) as Record<VisitorKind, readonly [Sprite, Sprite]>;
+const LEAVE = Object.fromEntries(
+  VISITOR_KINDS.map((k) => [k, [leave(k, "open"), leave(k, "pass")] as const]),
 ) as Record<VisitorKind, readonly [Sprite, Sprite]>;
 const SHRUG = Object.fromEntries(VISITOR_KINDS.map((k) => [k, shrug(SIDE[k])])) as Record<
   VisitorKind,
@@ -257,6 +314,7 @@ export const sprites = {
   side: SIDE,
   front: FRONT,
   walk: WALK,
+  leave: LEAVE,
   shrug: SHRUG,
   bubble: bubble(true),
   bubbleBase: bubble(false),

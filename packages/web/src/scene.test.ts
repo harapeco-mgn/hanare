@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { upcoming } from "@hanare/rules";
 import type { Painter, Point, TextStyle } from "./painter";
+import type { Figure } from "./people";
 import { Game } from "./progress";
 import { renderHud, renderScene, type SceneFx } from "./scene";
 import { Session } from "./session";
@@ -295,6 +296,69 @@ describe("歩きの描画", () => {
   it("温室を目指す人も、区画に入る前は手前の道を歩く", () => {
     const calls = draw(playing(8));
     expect(indexOfSprite(calls, sprites.walk.worker[0])).toBeGreaterThan(-1);
+  });
+});
+
+describe("帰り道の描画", () => {
+  const seed = seedWhere((s) => s.state.reception.kind === "worker");
+  const base = { kind: "worker" as const, live: false };
+  const walker: Figure = {
+    ...base,
+    slot: 5,
+    x: 40,
+    y: 79,
+    layer: "road",
+    look: "walk0",
+    live: true,
+  };
+  const leaver: Figure = { ...base, slot: 1, x: 40, y: 88, layer: "road", look: "leave1" };
+  const inside: Figure = { ...base, slot: 2, x: 72, y: 60, layer: "slot", look: "leave0" };
+
+  function draw(figures: readonly Figure[]): Call[] {
+    const r = recorder();
+    renderScene(r.painter, buildView(new Session(seed), 1), 0, { figures });
+    return r.calls;
+  }
+  const idx = (calls: Call[], sprite: Sprite): number =>
+    calls.findIndex((c) => c.t === "sprite" && c.sprite === sprite);
+
+  it("道の上は、歩く人 → 帰る人の順で、すべての区画より手前に描く(配列の順に依らない)", () => {
+    for (const figures of [
+      [walker, leaver],
+      [leaver, walker],
+    ]) {
+      const calls = draw(figures);
+      const w = idx(calls, sprites.walk.worker[0]);
+      const l = idx(calls, sprites.leave.worker[1]);
+      const lastSlotSprite = Math.max(
+        ...calls.map((c, k) => (c.t === "sprite" && c.sprite === sprites.grass ? k : -1)),
+      );
+      expect(w).toBeGreaterThan(lastSlotSprite);
+      expect(l).toBeGreaterThan(w);
+    }
+  });
+
+  it("区画の中の帰り道の人は、地面 → 奥の花 → 人 → 手前の花の順", () => {
+    const calls = draw([inside]).filter((c) => inSlot(c, 72));
+    const person = calls.findIndex((c) => c.t === "sprite" && c.sprite === sprites.leave.worker[0]);
+    const grass = calls.findIndex((c) => c.t === "sprite" && c.sprite === sprites.grass);
+    expect(person).toBeGreaterThan(0);
+    expect(grass).toBeGreaterThan(person);
+  });
+
+  it("頭上の表示は出ない。文言の一覧も変わらない", () => {
+    const calls = draw([walker, leaver, inside]);
+    expect(calls.filter((c) => c.t === "text")).toEqual(
+      draw([walker]).filter((c) => c.t === "text"),
+    );
+    const withLeavers = draw([leaver, inside]);
+    expect(withLeavers.filter((c) => c.t === "text")).toEqual([]);
+  });
+
+  it("帰りの歩きの2コマが、それぞれの絵になる", () => {
+    const calls = draw([leaver, { ...leaver, slot: 3, look: "leave0" }]);
+    expect(idx(calls, sprites.leave.worker[0])).toBeGreaterThan(-1);
+    expect(idx(calls, sprites.leave.worker[1])).toBeGreaterThan(-1);
   });
 });
 

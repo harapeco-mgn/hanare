@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { verifyRecord } from "@hanare/rules";
 import { Game } from "./progress";
+import { buildView } from "./view";
 import { Session } from "./session";
 
 function seeds(...list: number[]): () => number {
@@ -415,4 +416,114 @@ describe("隣り合い以外の終わり", () => {
     run(g, 100);
     expect(g.motionMs).toBe(motion);
   });
+});
+
+const isLeaving = (g: Game): boolean => g.figures().some((f) => f.look.startsWith("leave"));
+
+/** 帰り道の人がいる状態まで、案内と時間を進める(区画 0 から順に、着いてから次を案内)。 */
+function untilLeaving(g: Game, reduced = false): void {
+  g.start();
+  for (const slot of [0, 2, 4, 6, 8]) {
+    if (isLeaving(g) || g.stage !== "playing") break;
+    g.place(slot, reduced);
+    run(g, 700);
+  }
+}
+
+describe("帰り道と進行", () => {
+  it("着く前に帰る人は着いてから、着いたあとに帰る人は帰ってから、帰り道に入る", () => {
+    const g = new Game(seeds(5));
+    untilLeaving(g);
+    expect(isLeaving(g)).toBe(true);
+    const f = g.figures().find((x) => x.look.startsWith("leave"));
+    expect(f?.live).toBe(false);
+  });
+
+  it("帰り道の人が見えていても、押せるかは占有が空きかつ終了前のまま", () => {
+    const g = new Game(seeds(5));
+    untilLeaving(g);
+    const session = g.session as Session;
+    const view = buildView(session, g.timeFraction);
+    for (const s of view.slots) {
+      expect(s.pressable).toBe(session.state.occupancy[s.slot] === null && g.stage === "playing");
+    }
+    const left = g.figures().find((x) => x.look.startsWith("leave"));
+    expect(view.slots[left?.slot ?? -1]?.pressable).toBe(true);
+    expect(g.place(left?.slot ?? -1)).toBe(true);
+  });
+
+  it("動きを減らす設定では、帰り道の人は現れず、待たせるでも歩かない", () => {
+    const g = new Game(seeds(5));
+    g.start();
+    g.place(0, true);
+    g.place(1, true);
+    for (let i = 0; i < 3; i++) {
+      g.wait(true);
+      expect(g.figures().every((f) => f.live || !f.look.startsWith("leave"))).toBe(true);
+      expect(g.figures().every((f) => !f.look.startsWith("leave"))).toBe(true);
+    }
+  });
+
+  it("時間切れで終わったあと、tick を何回進めても人の絵は変わらない", () => {
+    const g = new Game(seeds(5));
+    untilLeaving(g);
+    for (let i = 0; i < 400 && g.stage === "playing"; i++) g.tick(100);
+    expect(g.reason).toBe("timeout");
+    const before = g.figures();
+    for (let i = 0; i < 50; i++) g.tick(37);
+    expect(g.figures()).toEqual(before);
+  });
+
+  it("使い切りで終わったあとも、人の絵は変わらない", () => {
+    const g = new Game(seeds(5));
+    untilLeaving(g);
+    for (let i = 0; i < 5 && g.stage === "playing"; i++) g.wait();
+    expect(g.reason).toBe("exhausted");
+    const before = g.figures();
+    for (let i = 0; i < 50; i++) g.tick(37);
+    expect(g.figures()).toEqual(before);
+  });
+
+  it("隣り合いで終わると、2人が着くまで帰り道も進み、そのあとは変わらない", () => {
+    const g = new Game(seeds(turnedSeed()));
+    g.start();
+    g.place(0);
+    run(g, 100);
+    expect(g.stage).toBe("playing");
+    g.place(1);
+    expect(g.stage).toBe("ended");
+    const before = g.figures().map((f) => f.look);
+    run(g, 2000);
+    const settled = g.figures();
+    run(g, 2000);
+    expect(g.figures()).toEqual(settled);
+    expect(before.length).toBe(settled.length);
+  });
+
+  it("性質: 同じ操作列を reducedMotion の真偽で流しても、状態と記録は完全に一致する", () => {
+    const op = fc.oneof(
+      fc.record({ k: fc.constant("place" as const), slot: fc.integer({ min: 0, max: 8 }) }),
+      fc.record({ k: fc.constant("wait" as const) }),
+      fc.record({ k: fc.constant("tick" as const), ms: fc.integer({ min: 0, max: 400 }) }),
+    );
+    const play = (ops: { k: string; slot?: number; ms?: number }[], reduced: boolean): Game => {
+      const g = new Game(seeds(5, 9, 21));
+      g.start();
+      for (const o of ops) {
+        if (o.k === "place") g.place(o.slot ?? 0, reduced);
+        else if (o.k === "wait") g.wait(reduced);
+        else g.tick(o.ms ?? 0);
+      }
+      return g;
+    };
+    fc.assert(
+      fc.property(fc.array(op, { maxLength: 60 }), (ops) => {
+        const a = play(ops, false);
+        const b = play(ops, true);
+        expect(a.session?.state).toEqual(b.session?.state);
+        expect(a.session?.record).toEqual(b.session?.record);
+      }),
+      { numRuns: 100 },
+    );
+  }, 2000);
 });

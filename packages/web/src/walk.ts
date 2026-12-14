@@ -1,4 +1,4 @@
-import { PERSON_DY, SLOT_ENTER_Y, START_X, WALK_Y, boxOf } from "./layout";
+import { EXIT_Y, PERSON_DY, SCENE_W, SLOT_ENTER_Y, START_X, WALK_Y, boxOf } from "./layout";
 
 /** 歩く速さ(元の絵のドット/秒)。仮値。 */
 export const WALK_SPEED = 120;
@@ -45,4 +45,41 @@ export function walkPosition(place: number, elapsedMs: number): WalkPose {
   const y = WALK_Y - Math.max(0, dots - l.across);
   const frame = arrived ? 0 : ((Math.floor(t / STEP_MS) % 2) as 0 | 1);
   return { x, y: arrived ? l.endY : y, arrived, onRoad: !arrived && y > SLOT_ENTER_Y, frame };
+}
+
+/** 帰り道: 区画の立ち位置から横に動かず道へ下り、道を右へ歩いて、絵の左端が画面の右端に達するまで。 */
+function exitLegs(place: number): { x: number; startY: number; down: number; right: number } {
+  const box = boxOf(place);
+  const startY = box.y + PERSON_DY;
+  return { x: box.x, startY, down: EXIT_Y - startY, right: SCENE_W - box.x };
+}
+
+/** 帰り道の所要時間(ミリ秒)。歩きと同じ速さ。 */
+export function exitDurationMs(place: number): number {
+  const l = exitLegs(place);
+  return ((l.down + l.right) / WALK_SPEED) * 1000;
+}
+
+export interface ExitPose {
+  /** 人の絵の左上(元の絵のドット)。 */
+  readonly x: number;
+  readonly y: number;
+  /** 歩き終えた(画面から出た)。 */
+  readonly done: boolean;
+  /** 脚の2コマのどちらか。 */
+  readonly frame: 0 | 1;
+}
+
+/**
+ * 帰り道の開始からの経過で、人の位置を返す。
+ * 終わりの判定は所要時間との比較ひとつだけで行い、終わっていなければ x は必ず画面の右端未満にする。
+ */
+export function exitPosition(place: number, elapsedMs: number): ExitPose {
+  const t = clean(elapsedMs);
+  const l = exitLegs(place);
+  if (t >= exitDurationMs(place)) return { x: SCENE_W, y: EXIT_Y, done: true, frame: 0 };
+  const dots = (t / 1000) * WALK_SPEED;
+  const x = Math.min(l.x + Math.max(0, dots - l.down), SCENE_W - 1e-6);
+  const y = Math.min(EXIT_Y, l.startY + Math.min(dots, l.down));
+  return { x, y, done: false, frame: (Math.floor(t / STEP_MS) % 2) as 0 | 1 };
 }

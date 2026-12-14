@@ -4,7 +4,7 @@ import { TURN_LEAD_MS, poseAt, type Pose } from "./effects";
 import { Walkers, figuresAt, type Figure } from "./people";
 import { Session } from "./session";
 import { MAX_STEP_MS, advance, createTimer, remainingRatio } from "./timer";
-import { walkDurationMs } from "./walk";
+import { exitDurationMs, walkDurationMs } from "./walk";
 
 export type Stage = "title" | "playing" | "ended";
 
@@ -140,16 +140,25 @@ export class Game {
         this.#session.state.occupancy,
         this.#motionMs,
         reducedMotion ? () => 0 : walkDurationMs,
+        reducedMotion ? () => 0 : exitDurationMs,
       );
     }
     this.#checkEnd();
     return done;
   }
 
-  wait(): boolean {
+  /** 待たせる。動きを減らす設定のときは、帰る人も歩かず、帰った時点で消える。 */
+  wait(reducedMotion = false): boolean {
     if (this.#stage !== "playing" || this.#session === null) return false;
     const done = this.#session.wait();
-    if (done) this.#walkers.sync(this.#session.state.occupancy, this.#motionMs);
+    if (done) {
+      this.#walkers.sync(
+        this.#session.state.occupancy,
+        this.#motionMs,
+        walkDurationMs,
+        reducedMotion ? () => 0 : exitDurationMs,
+      );
+    }
     this.#checkEnd();
     return done;
   }

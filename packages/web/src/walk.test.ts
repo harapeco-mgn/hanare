@@ -1,6 +1,13 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { STEP_MS, WALK_SPEED, walkDurationMs, walkPosition } from "./walk";
+import {
+  STEP_MS,
+  WALK_SPEED,
+  exitDurationMs,
+  exitPosition,
+  walkDurationMs,
+  walkPosition,
+} from "./walk";
 
 describe("歩きの時間", () => {
   it("速さは毎秒120ドット。区画0・7・温室の所要時間は距離から決まる", () => {
@@ -87,4 +94,80 @@ describe("歩きの位置", () => {
       ),
     );
   });
+});
+
+// 帰り道の距離は、数字で独立に書き下す(区画 i の左端は 8+32i、温室は 280)。
+// 区画の立ち位置の上端は 56、帰り道の上端は 88、画面の右端は 320。
+const slotX = (place: number): number => (place === 8 ? 280 : 8 + 32 * place);
+const exitDots = (place: number): number => 88 - 56 + (320 - slotX(place));
+
+describe("帰り道の時間", () => {
+  it("下りる距離と右へ歩く距離の合計を、歩きと同じ速さで進む", () => {
+    expect(exitDurationMs(0)).toBeCloseTo((344 / 120) * 1000, 6);
+    expect(exitDurationMs(7)).toBeCloseTo(1000, 6);
+    expect(exitDurationMs(8)).toBeCloseTo(600, 6);
+    for (let i = 0; i <= 8; i++)
+      expect(exitDurationMs(i)).toBeCloseTo((exitDots(i) / 120) * 1000, 6);
+  });
+
+  it("左の区画ほど長く、温室がいちばん短い", () => {
+    for (let i = 0; i < 7; i++) expect(exitDurationMs(i)).toBeGreaterThan(exitDurationMs(i + 1));
+    for (let i = 0; i < 8; i++) expect(exitDurationMs(8)).toBeLessThan(exitDurationMs(i));
+  });
+});
+
+describe("帰り道の位置", () => {
+  it("出発は区画の立ち位置。道に出るまで x は動かず、道に出てからは y が動かない", () => {
+    expect(exitPosition(2, 0)).toMatchObject({ x: 72, y: 56, done: false, frame: 0 });
+    // 下りる 32 ドット = 266.67ms
+    const down = exitPosition(2, 100);
+    expect(down.x).toBe(72);
+    expect(down.y).toBeCloseTo(56 + 12, 6);
+    const road = exitPosition(2, (32 / 120) * 1000 + 300);
+    expect(road.y).toBe(88);
+    expect(road.x).toBeCloseTo(72 + 36, 6);
+  });
+
+  it("終端で x は画面の右端。そのあとは動かない", () => {
+    for (let i = 0; i <= 8; i++) {
+      const end = exitPosition(i, exitDurationMs(i));
+      expect(end).toMatchObject({ x: 320, y: 88, done: true });
+      expect(exitPosition(i, exitDurationMs(i) + 9999)).toEqual(end);
+      expect(exitPosition(i, exitDurationMs(i) - 0.01).done).toBe(false);
+    }
+  });
+
+  it("負・NaN は出発の位置、無限大は終端で止まる", () => {
+    expect(exitPosition(4, -50)).toEqual(exitPosition(4, 0));
+    expect(exitPosition(4, Number.NaN)).toEqual(exitPosition(4, 0));
+    expect(exitPosition(4, Number.POSITIVE_INFINITY)).toMatchObject({ x: 320, y: 88, done: true });
+  });
+
+  it("脚の2コマは STEP_MS ごとに入れ替わる", () => {
+    expect(exitPosition(8, 0).frame).toBe(0);
+    expect(exitPosition(8, STEP_MS - 1).frame).toBe(0);
+    expect(exitPosition(8, STEP_MS).frame).toBe(1);
+    expect(exitPosition(8, STEP_MS * 2).frame).toBe(0);
+  });
+
+  it("性質: 経過が増えても x・y は後戻りせず、終端に達してから動かない", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 8 }),
+        fc.double({ min: 0, max: 4000, noNaN: true }),
+        fc.double({ min: 0, max: 4000, noNaN: true }),
+        (place, a, b) => {
+          const [t1, t2] = a <= b ? [a, b] : [b, a];
+          const p1 = exitPosition(place, t1);
+          const p2 = exitPosition(place, t2);
+          expect(p2.x).toBeGreaterThanOrEqual(p1.x);
+          expect(p2.y).toBeGreaterThanOrEqual(p1.y);
+          expect(p1.y).toBeLessThanOrEqual(88);
+          expect(p1.x).toBeLessThanOrEqual(320);
+          if (p1.done) expect(p2).toMatchObject({ x: p1.x, y: p1.y, done: true });
+        },
+      ),
+      { numRuns: 100 },
+    );
+  }, 2000);
 });
