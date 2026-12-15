@@ -24,11 +24,11 @@ describe("logEvent", () => {
     expect(JSON.parse(line)).toMatchObject({ name: "hanako", level: "info", event: "login" });
   });
 
-  it("エラーは名前とメッセージだけ。深すぎる入れ子は伏せる", () => {
+  it("エラーは名前(と code)だけ。深すぎる入れ子は伏せる", () => {
     const e = new Error("boom");
     const deep = { a: { b: { c: { d: { e: { f: { g: "x" } } } } } } };
     const parsed = JSON.parse(capture({ err: e, deep }));
-    expect(parsed.err).toEqual({ name: "Error", message: "boom" });
+    expect(parsed.err).toEqual({ name: "Error" });
     expect(JSON.stringify(parsed.deep)).toContain(REDACTED);
   });
 
@@ -44,5 +44,50 @@ describe("logEvent", () => {
       user: { name_key: "h", password_hash: "zzz-hash", recovery_hash: "yyy-hash" },
     });
     expect(line).not.toMatch(/zzz|yyy/);
+  });
+
+  it("pw / pin / credential / auth / key / session 系のキーも伏せる(ネストでも)", () => {
+    const line = capture({
+      pw: "v-secret-1",
+      pin: "v-secret-2",
+      credentials: "v-secret-3",
+      auth: "v-secret-4",
+      apiKey: "v-secret-5",
+      session: "v-secret-6",
+      session_token: "v-secret-7",
+      deep: { a: [{ user_pin: "v-secret-8", Session: "v-secret-9" }] },
+    });
+    expect(line).not.toMatch(/v-secret/);
+  });
+
+  it("運用に要る ID と順位のキー、似た名前の無関係なキーは残す", () => {
+    const parsed = JSON.parse(
+      capture({ session_id: "s1", sessionId: "s2", rank_key: "r1", shipping: "ok", pinned: "ok" }),
+    );
+    expect(parsed).toMatchObject({
+      session_id: "s1",
+      sessionId: "s2",
+      rank_key: "r1",
+      shipping: "ok",
+      pinned: "ok",
+    });
+  });
+
+  it("不正な JSON の SyntaxError(本文にパスワード)を渡しても出力に含まれない", () => {
+    let err: unknown;
+    try {
+      JSON.parse('{"name":"hanako","password":"hunter2-body"');
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(SyntaxError);
+    const line = capture({ err });
+    expect(line).not.toMatch(/hunter2/);
+    expect(JSON.parse(line).err).toEqual({ name: "SyntaxError" });
+  });
+
+  it("code があれば出す", () => {
+    const e = Object.assign(new Error("x"), { code: "ECONNRESET" });
+    expect(JSON.parse(capture({ err: e })).err).toEqual({ name: "Error", code: "ECONNRESET" });
   });
 });
