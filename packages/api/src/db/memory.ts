@@ -17,8 +17,122 @@ function resolve(token: string, names: Names): string {
   return token.startsWith("#") ? (names?.[token] ?? token) : token;
 }
 
+// 本物が予約語として弾く語のうち、この API で踏みそうなもの(全部ではない)。
+const RESERVED = new Set([
+  "STATUS",
+  "NAME",
+  "KEY",
+  "HASH",
+  "VALUE",
+  "VALUES",
+  "LEVEL",
+  "DATA",
+  "TIMESTAMP",
+  "USER",
+  "SESSION",
+  "COUNT",
+  "SOURCE",
+  "STATE",
+  "TYPE",
+  "ZONE",
+  "DATE",
+  "YEAR",
+  "MONTH",
+  "DAY",
+  "HOUR",
+  "MINUTE",
+  "SECOND",
+  "TOKEN",
+  "PASSWORD",
+  "ROLE",
+  "COMMENT",
+  "LOCATION",
+]);
+const KEYWORDS = new Set([
+  "SET",
+  "ADD",
+  "REMOVE",
+  "DELETE",
+  "AND",
+  "OR",
+  "NOT",
+  "BETWEEN",
+  "IN",
+  "ATTRIBUTE_EXISTS",
+  "ATTRIBUTE_NOT_EXISTS",
+  "BEGINS_WITH",
+  "CONTAINS",
+]);
+
+interface ExprInput {
+  ConditionExpression?: string;
+  UpdateExpression?: string;
+  KeyConditionExpression?: string;
+  ProjectionExpression?: string;
+  ExpressionAttributeNames?: Record<string, string>;
+  ExpressionAttributeValues?: Record<string, unknown>;
+}
+
+// 本物だけが弾く式の誤りを、偽物でも例外にする:
+// 予約語の直書き、未定義のプレースホルダ、使っていないプレースホルダ。
+function validateExpressions(i: ExprInput): void {
+  const used = new Set<string>();
+  const exprs = [
+    i.ConditionExpression,
+    i.UpdateExpression,
+    i.KeyConditionExpression,
+    i.ProjectionExpression,
+  ];
+  for (const e of exprs) {
+    if (!e) continue;
+    for (const m of e.matchAll(/[#:]\w+/g)) used.add(m[0]);
+    for (const m of e.replace(/[#:]\w+/g, " ").matchAll(/[A-Za-z_]\w*/g)) {
+      const up = m[0].toUpperCase();
+      if (RESERVED.has(up) && !KEYWORDS.has(up)) {
+        throw new Error(`reserved word used directly: ${m[0]}`);
+      }
+    }
+  }
+  const declared = [
+    ...Object.keys(i.ExpressionAttributeNames ?? {}),
+    ...Object.keys(i.ExpressionAttributeValues ?? {}),
+  ];
+  for (const d of declared) if (!used.has(d)) throw new Error(`unused placeholder: ${d}`);
+  for (const u of used) if (!declared.includes(u)) throw new Error(`undefined placeholder: ${u}`);
+}
+
+// 本物と同じく、文字列は UTF-8 のバイト順で比べる。型が違う比較は false。
+function compare(a: unknown, b: unknown): number | undefined {
+  if (typeof a === "number" && typeof b === "number") return a === b ? 0 : a < b ? -1 : 1;
+  if (typeof a === "string" && typeof b === "string") {
+    return Math.sign(Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
+  }
+  return undefined;
+}
+
+function test(op: string, actual: unknown, expected: unknown): boolean {
+  const c = compare(actual, expected);
+  if (c === undefined) return op === "<>" && actual !== undefined;
+  switch (op) {
+    case "=":
+      return c === 0;
+    case "<>":
+      return c !== 0;
+    case "<":
+      return c < 0;
+    case "<=":
+      return c <= 0;
+    case ">":
+      return c > 0;
+    default:
+      return c >= 0;
+  }
+}
+
+const TERM = /^(\S+?)\s*(<>|<=|>=|=|<|>)\s*(:\w+)$/;
+
 // 使っている範囲の ConditionExpression だけを解釈する:
-//   attribute_not_exists(x) / attribute_exists(x) / a = :v / a > :v を AND でつないだもの。
+//   attribute_not_exists(x) / attribute_exists(x) / a <op> :v を AND でつないだもの。
 function checkCondition(
   expr: string | undefined,
   item: Item | undefined,
@@ -32,12 +146,11 @@ function checkCondition(
       const has = item !== undefined && resolve(fn[2]!, names) in item;
       return fn[1] === "exists" ? has : !has;
     }
-    const cmp = /^(\S+)\s*(=|>)\s*(:\w+)$/.exec(term.trim());
+    const cmp = TERM.exec(term.trim());
     if (!cmp) throw new Error(`unsupported condition: ${term}`);
     const actual = item?.[resolve(cmp[1]!, names)];
-    const expected = values?.[cmp[3]!];
     if (actual === undefined) return false;
-    return cmp[2] === "=" ? actual === expected : (actual as number) > (expected as number);
+    return test(cmp[2]!, actual, values?.[cmp[3]!]);
   });
 }
 
@@ -48,13 +161,19 @@ function fail(): never {
   });
 }
 
-// 使っている範囲の UpdateExpression だけを解釈する: SET a = :v, b = :w / ADD a :v
+// 使っている範囲の UpdateExpression だけを解釈する:
+//   SET a = :v, b = b + :w / ADD a :v
 function applyUpdate(item: Item, expr: string, names: Names, values: Values): void {
   for (const m of expr.matchAll(/\b(SET|ADD)\s+((?:(?!\b(?:SET|ADD)\b).)+)/g)) {
     for (const part of m[2]!.split(",")) {
       if (m[1] === "SET") {
         const [lhs, rhs] = part.split("=").map((s) => s.trim());
-        item[resolve(lhs!, names)] = values?.[rhs!];
+        const key = resolve(lhs!, names);
+        const sum = /^(\S+)\s*\+\s*(\S+)$/.exec(rhs!);
+        item[key] = sum
+          ? ((item[resolve(sum[1]!, names)] as number | undefined) ?? 0) +
+            (values?.[sum[2]!] as number)
+          : values?.[rhs!];
       } else {
         const [lhs, rhs] = part.trim().split(/\s+/);
         const key = resolve(lhs!, names);
@@ -62,6 +181,15 @@ function applyUpdate(item: Item, expr: string, names: Names, values: Values): vo
       }
     }
   }
+}
+
+function project(row: Item, expr: string | undefined, names: Names): Item {
+  if (!expr) return structuredClone(row);
+  const out: Item = {};
+  for (const a of expr.split(",").map((s) => resolve(s.trim(), names))) {
+    if (a in row) out[a] = structuredClone(row[a]);
+  }
+  return out;
 }
 
 // DynamoDB の代わりに使うインメモリの偽物。条件付き書き込みの挙動を再現する。
@@ -74,6 +202,8 @@ export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> 
   };
 
   const send = async (command: unknown): Promise<unknown> => {
+    const input = (command as { input?: ExprInput }).input;
+    if (input) validateExpressions(input);
     if (command instanceof PutCommand) {
       const {
         TableName,
@@ -97,9 +227,11 @@ export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> 
       return {};
     }
     if (command instanceof GetCommand) {
-      const { TableName, Key } = command.input;
+      const { TableName, Key, ProjectionExpression, ExpressionAttributeNames } = command.input;
       const found = table(TableName!).get(String(Key![KEYS[TableName!]!]));
-      return { Item: found ? structuredClone(found) : undefined };
+      return {
+        Item: found ? project(found, ProjectionExpression, ExpressionAttributeNames) : undefined,
+      };
     }
     if (command instanceof UpdateCommand) {
       const i = command.input;
@@ -126,17 +258,40 @@ export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> 
       t.set(id, next);
       const changed: Item = {};
       for (const k of Object.keys(next)) if (next[k] !== before[k]) changed[k] = next[k];
-      return { Attributes: i.ReturnValues === "UPDATED_NEW" ? changed : undefined };
+      const attrs =
+        i.ReturnValues === "UPDATED_NEW"
+          ? changed
+          : i.ReturnValues === "ALL_NEW"
+            ? structuredClone(next)
+            : undefined;
+      return { Attributes: attrs };
     }
     if (command instanceof QueryCommand) {
       const i = command.input;
       if (i.IndexName !== RANKING_INDEX) throw new Error("unsupported index");
-      const board = i.ExpressionAttributeValues![":board"];
+      const names = i.ExpressionAttributeNames;
+      const values = i.ExpressionAttributeValues;
+      // KeyConditionExpression: 先頭は board = :v(GSI のハッシュキー)、続けて rank_key の範囲条件。
+      const terms = (i.KeyConditionExpression ?? "")
+        .split(/\s+AND\s+/)
+        .map((t) => TERM.exec(t.trim()));
+      if (terms.some((t) => !t)) throw new Error("unsupported key condition");
+      const [hash, ...range] = terms as RegExpExecArray[];
+      if (resolve(hash![1]!, names) !== "board" || hash![2] !== "=") {
+        throw new Error("key condition must start with board = :v");
+      }
+      for (const r of range) {
+        if (resolve(r[1]!, names) !== "rank_key") throw new Error("unsupported range key");
+      }
       const rows = [...table(i.TableName!).values()]
-        .filter((r) => r["board"] === board && typeof r["rank_key"] === "string")
-        .sort((a, b) => (a["rank_key"] as string).localeCompare(b["rank_key"] as string));
+        .filter((r) => typeof r["rank_key"] === "string")
+        .filter((r) => test("=", r["board"], values?.[hash![3]!]))
+        .filter((r) => range.every((t) => test(t[2]!, r["rank_key"], values?.[t[3]!])))
+        .sort((a, b) => compare(a["rank_key"], b["rank_key"])!);
       if (i.ScanIndexForward === false) rows.reverse();
-      return { Items: rows.slice(0, i.Limit).map((r) => structuredClone(r)) };
+      return {
+        Items: rows.slice(0, i.Limit).map((r) => project(r, i.ProjectionExpression, names)),
+      };
     }
     throw new Error("unsupported command");
   };

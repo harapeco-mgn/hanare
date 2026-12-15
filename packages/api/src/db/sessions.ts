@@ -40,6 +40,7 @@ export async function createSession(
   return item;
 }
 
+// 期限切れでも(TTL の削除が遅れていれば)返す。遊べるかは expires_at を見て呼び出し側で判断すること。
 export async function getSession(db: Db, sessionId: string): Promise<SessionItem | undefined> {
   const out = await db.send(
     new GetCommand({ TableName: TABLES.sessions, Key: { session_id: sessionId } }),
@@ -49,6 +50,7 @@ export async function getSession(db: Db, sessionId: string): Promise<SessionItem
 
 // playing → submitted。条件付き書き込みなので、同時に 2 回送られても 1 回しか通らない。
 // TTL の削除は遅れることがあるので、期限切れも自分で弾く。
+// nowSec は「秒」の epoch(ミリ秒を渡すと期限が事実上無期限になる)。
 export async function markSubmitted(db: Db, sessionId: string, nowSec: number): Promise<void> {
   try {
     await db.send(

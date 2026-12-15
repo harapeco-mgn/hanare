@@ -19,6 +19,7 @@ export function boardName(mode: string, ruleVersion: number): string {
   return `${mode}#v${ruleVersion}`;
 }
 
+// 失敗しても sessions 側は戻らない。markSubmitted との順序・失敗時の扱いは呼び出し側(#35)で設計する。
 export async function putScore(
   db: Db,
   input: {
@@ -58,17 +59,29 @@ export async function getScore(db: Db, sessionId: string): Promise<ScoreItem | u
   return out.Item as ScoreItem | undefined;
 }
 
+// 一覧に返す形。操作の記録(log)は大きいので含めない。
+export type RankingRow = Omit<ScoreItem, "log">;
+
+// 1 回に読む件数の上限。呼び出し元の指定がどうであれ、これで丸める。
+export const MAX_RANKING_LIMIT = 100;
+
 // 上位から読む。ランキング用の GSI を大きい順にたどる。
-export async function listRanking(db: Db, board: string, limit: number): Promise<ScoreItem[]> {
+// 1 ページ(最大 MAX_RANKING_LIMIT 件)で止める仕様で、LastEvaluatedKey は読まない。
+// log を読まないよう ProjectionExpression で絞る。GSI の射影(Terraform 側)に、
+// ここで読む属性が含まれている必要がある(#38)。
+export async function listRanking(db: Db, board: string, limit: number): Promise<RankingRow[]> {
+  if (!Number.isFinite(limit)) throw new RangeError("limit must be a number");
+  const n = Math.min(Math.max(Math.floor(limit), 1), MAX_RANKING_LIMIT);
   const out = await db.send(
     new QueryCommand({
       TableName: TABLES.scores,
       IndexName: RANKING_INDEX,
       KeyConditionExpression: "board = :board",
+      ProjectionExpression: "session_id, board, rank_key, user_id, score, turns, created_at",
       ExpressionAttributeValues: { ":board": board },
       ScanIndexForward: false,
-      Limit: limit,
+      Limit: n,
     }),
   );
-  return (out.Items ?? []) as ScoreItem[];
+  return (out.Items ?? []) as RankingRow[];
 }

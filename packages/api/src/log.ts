@@ -8,7 +8,7 @@
 //   例外として通す。session_id は推測されても単独で操作できない ID(秘密はトークン側)。
 //   これ以外の *_key や session_* は、迷ったら伏せる側に倒している(過剰でも困らない)。
 const SECRET_LONG =
-  /pass(word|wd)?|recover|hash|secret|token|cookie|authorization|credential|salt|signature/i;
+  /pass(word|wd)?|recover|hash|secret|token|cookie|authorization|credential|salt|signature|api.?key|private.?key|access.?key|bearer|jwt|otp/i;
 const SECRET_WORDS = new Set(["pw", "pin", "key", "auth", "session"]);
 const SAFE_KEYS = new Set(["session_id", "rank_key", "name_key", "user_id"]);
 
@@ -25,6 +25,8 @@ export type LogSink = (line: string) => void;
 
 function scrub(value: unknown, depth: number): unknown {
   if (depth > 5) return REDACTED;
+  // JSON.stringify は BigInt で例外になる。ログ出力で落ちないよう文字列にする。
+  if (typeof value === "bigint") return value.toString();
   // Error は message を出さない。不正な JSON の SyntaxError などは本文(パスワードを含みうる)を
   // message に抱えるため、値ベースでは伏せきれない。name と(あれば)code だけで原因は追える。
   if (value instanceof Error) {

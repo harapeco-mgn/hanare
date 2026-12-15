@@ -90,4 +90,23 @@ describe("logEvent", () => {
     const e = Object.assign(new Error("x"), { code: "ECONNRESET" });
     expect(JSON.parse(capture({ err: e })).err).toEqual({ name: "Error", code: "ECONNRESET" });
   });
+
+  it("apikey / privateKey / accessKey / bearer / jwt / otp 系のキーも伏せる", () => {
+    const line = capture({
+      apikey: "v-secret-1",
+      private_key: "v-secret-2",
+      accesskey: "v-secret-3",
+      bearerValue: "v-secret-4",
+      jwt: "v-secret-5",
+      otpCode: "v-secret-6",
+    });
+    expect(line).not.toMatch(/v-secret/);
+  });
+
+  it("BigInt を渡しても例外にならず、文字列で出る", () => {
+    expect(JSON.parse(capture({ big: 12345678901234567890n, list: [1n] }))).toMatchObject({
+      big: "12345678901234567890",
+      list: ["1"],
+    });
+  });
 });
