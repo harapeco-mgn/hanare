@@ -52,7 +52,8 @@ data "aws_cloudfront_cache_policy" "caching_disabled" {
 
 # Host 以外のヘッダ・全クッキー・クエリ文字列をオリジンへ渡す(AllViewerExceptHostHeader)。
 # Host を渡さないのは、関数URL が自分のホスト名を要求するため。
-# 本文のハッシュ(x-amz-content-sha256)もここでオリジンへ渡る。
+# ビューアが付けた x-amz-content-sha256 ヘッダは、そのままオリジンへ渡るだけ(CloudFront は計算しない)。
+# 付けるのは画面側(#40・#41)の責務。付け忘れると、本文つきの POST/PUT/PATCH は 403 になる。
 data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
   name = "Managed-AllViewerExceptHostHeader"
 }

@@ -274,7 +274,7 @@ VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:
 
 ### OAC と本文のハッシュ(画面側への申し送り)
 
-関数URL を OAC で守ると、`POST`/`PUT` の本文を CloudFront は署名に含められない。AWS のドキュメントでは、これらのメソッドで呼ぶクライアントが、本文の SHA-256(16 進)を `x-amz-content-sha256` ヘッダに付けて CloudFront へ送る必要がある。付けないと、Lambda 側の署名検証で失敗する(403 になることがある)。
+関数URL を OAC で守ると、`POST`/`PUT` の本文を CloudFront は署名に含められない。AWS のドキュメントでは、これらのメソッドで呼ぶクライアントが、本文の SHA-256(16 進)を `x-amz-content-sha256` ヘッダに付けて CloudFront へ送る必要がある。付けないと、Lambda 側の署名検証で失敗する(403 になることがある)。CloudFront は、ビューア(ブラウザ)が付けたこのヘッダをオリジンへそのまま渡すだけで、自分では計算しない。付けるのは画面側(#40・#41)の責務で、付け忘れると本文つきの POST/PUT/PATCH が 403 になる。
 
 - 画面(`packages/web`、#40・#41)は、本文のある `POST`/`PUT`/`PATCH` で `crypto.subtle.digest("SHA-256", body)` を計算して、このヘッダを付ける。
 - 本文のない `DELETE /me` と `POST /logout` にも、念のため空の本文のハッシュ(`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`)を付ける。
@@ -282,13 +282,14 @@ VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:
 
 ### 人の作業(順番)
 
-1. `terraform/envs/prod/terraform.tfvars` を用意する(`terraform.tfvars.example` を写す。gitignore 済み)。`bucket_name`、`aws_region`、`name_blocklist` を入れる。
+1. **請求の見張り(Budgets)を確認する。`apply` より先に、必ず。** コンソールで月額予算とアラート(超えそうならメール)を作る。または手順 2 の `budget_notification_email` を渡して Terraform で作る。何もしないと、Budgets なしで `apply` できてしまう。Budgets は最初の 2 つまで無料。WAF を置かないので、DoS で CloudFront のリクエスト課金を膨らませられる。Budgets が実質の警報になる。
+2. `terraform/envs/prod/terraform.tfvars` を用意する(`terraform.tfvars.example` を写す。gitignore 済み)。`bucket_name`、`aws_region`、`name_blocklist` を入れる。
    - `name_blocklist`: 表示名に使えない言葉のカンマ区切り。運営なりすましの名前(例: `admin`)も入れる。語はリポジトリに置かない。`TF_VAR_name_blocklist` 環境変数で渡してもよい。空だと何も弾かず、起動時に警告ログが出る。
-   - `budget_notification_email`: 渡すと Budgets を作る。すでにコンソールで作ったなら空のまま。
-2. 予約同時実行を確かめる。Lambda は、アカウントの同時実行の上限から未予約の分(最低 10)を残した範囲でしか予約できない。上限が 10 のアカウントでは 1 つも予約できず、`apply` が失敗する。マネジメントコンソールの Lambda の「ダッシュボード」の「アカウントレベルの同時実行」で上限を見る。
+   - `budget_notification_email`: 渡すと Budgets を作る。手順 1 でコンソールに作ったなら空のまま。
+3. 予約同時実行を確かめる。Lambda は、アカウントの同時実行の上限から未予約の分(最低 10)を残した範囲でしか予約できない。上限が 10 のアカウントでは 1 つも予約できず、`apply` が失敗する。マネジメントコンソールの Lambda の「ダッシュボード」の「アカウントレベルの同時実行」で上限を見る。
    - 上限が 15 以上なら、既定の 5 のままでよい(予約は「上限 - 10」まで)。
-   - 上限が小さいなら、Service Quotas で引き上げを申請する。待てないときは `reserved_concurrency = 0` で予約なしにして先に進める。ただし、その間は登録・ログインの連打への歯止め(決定 #27)が効かないので、公開は引き上げ後にする。
-3. 署名鍵を SSM に登録する(`apply` の前後どちらでもよいが、初回のログインまでに)。値は共有しない。ログにも貼らない。
+   - 上限が小さいなら、Service Quotas で引き上げを申請する。待てないときは `reserved_concurrency = 0` で先に進める。注意: Terraform の変数での 0 は「予約しない(無効化)」で、AWS 上の予約 0(関数の全停止)とは意味が違う。0 を渡しても関数は止まらず、上限を共有して動く。ただし、その間は登録・ログインの連打への歯止め(決定 #27)が効かないので、公開は引き上げ後にする。
+4. 署名鍵を SSM に登録する(`apply` の前後どちらでもよいが、初回のログインまでに)。値は共有しない。ログにも貼らない。
 
 ```sh
 aws ssm put-parameter --name /hanare/prod/session-key --type SecureString \
@@ -296,7 +297,7 @@ aws ssm put-parameter --name /hanare/prod/session-key --type SecureString \
 ```
 
 名前を変えるなら `session_key_param_name` も合わせる。標準パラメータで、暗号化は AWS 管理キー(`aws/ssm`)なので追加の KMS の許可は要らない(自分のキーを使うなら、実行ロールに `kms:Decrypt` を足す)。鍵を差し替えると、発行済みのログインは無効になる(Lambda のキャッシュは 5 分)。
-4. `plan` を確かめる。
+5. `plan` を確かめる。
 
 ```sh
 cd terraform/envs/prod
@@ -312,8 +313,8 @@ terraform plan
 - CloudWatch のロググループの `retention_in_days = 7`。
 - 新しい AWS プロバイダ `hashicorp/archive`(空の関数の zip を作るため)が `init` で入る。
 
-5. `terraform apply`。
-6. 出力 `api_function_name` を控える(`scripts/deploy-api.sh` が使う)。コードを上げるまで、`/api/*` は 503(`not_deployed`)を返す。
+6. `terraform apply`。
+7. 出力 `api_function_name` を控える(`scripts/deploy-api.sh` が使う)。コードを上げるまで、`/api/*` は 503(`not_deployed`)を返す。
 
 ### 確認
 
@@ -321,7 +322,7 @@ terraform plan
 - CloudFront 経由はキャッシュされない(AC-5): `curl -sI https://<domain_name>/api/health` を 2 回。`x-cache` が `Miss from cloudfront`(または `Error from cloudfront`)。`/api/rankings` は 2 回目が `Hit from cloudfront`(30 秒以内)。
 - ログの保存が 7 日(AC-6)。
 - 本文つきの `POST` が、`x-amz-content-sha256` を付けたときだけ通る(上の「OAC と本文のハッシュ」)。
-- Budgets が `apply` の前にあること(コンソール、または `budget_notification_email` で作る)。
+- Budgets があること(「人の作業」の手順 1。`apply` の前に済ませている)。
 
 ### 割り切り・注意
 

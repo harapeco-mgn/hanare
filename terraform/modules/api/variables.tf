@@ -55,7 +55,7 @@ variable "timeout_seconds" {
 variable "reserved_concurrency" {
   type        = number
   default     = 5
-  description = "予約同時実行数(決定 #27)。0 以下なら予約しない。AWS アカウントの上限が小さい(新しいアカウントは 10 のことがある)と、予約できるのは「上限 - 未予約の最低 10」までで、apply が失敗する。apply 前に docs/deploy.md の手順で確かめる"
+  description = "予約同時実行数(決定 #27)。0 以下なら「予約しない(無効化)」。注意: AWS 上の予約 0 は関数の全停止だが、この変数の 0 は予約を設定しないだけで、関数は止まらない。AWS アカウントの上限が小さい(新しいアカウントは 10 のことがある)と、予約できるのは「上限 - 未予約の最低 10」までで、apply が失敗する。apply 前に docs/deploy.md の手順で確かめる"
 }
 
 variable "tags" {
