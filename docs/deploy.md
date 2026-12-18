@@ -295,7 +295,7 @@ aws ssm put-parameter --name /hanare/prod/session-key --type SecureString \
   --value "$(openssl rand -base64 32)" --region <リージョン>
 ```
 
-   名前を変えるなら `session_key_param_name` も合わせる。標準パラメータで、暗号化は AWS 管理キー(`aws/ssm`)なので追加の KMS の許可は要らない(自分のキーを使うなら、実行ロールに `kms:Decrypt` を足す)。鍵を差し替えると、発行済みのログインは無効になる(Lambda のキャッシュは 5 分)。
+名前を変えるなら `session_key_param_name` も合わせる。標準パラメータで、暗号化は AWS 管理キー(`aws/ssm`)なので追加の KMS の許可は要らない(自分のキーを使うなら、実行ロールに `kms:Decrypt` を足す)。鍵を差し替えると、発行済みのログインは無効になる(Lambda のキャッシュは 5 分)。
 4. `plan` を確かめる。
 
 ```sh
@@ -304,12 +304,14 @@ terraform init -backend-config="bucket=<tfstate 用バケット名>" -backend-co
 terraform plan
 ```
 
-   見るもの:
-   - API Gateway、NAT Gateway、RDS、Secrets Manager、WAF、Route 53 / ACM(独自ドメイン)が含まれない。
-   - DynamoDB の容量: 出力 `dynamodb_total_capacity` が RCU 25 以下、WCU 25 以下(23)。
-   - 画面の S3 とバケットポリシーが作り直しにならない(CloudFront の配信は更新のみ)。
-   - CloudWatch のロググループの `retention_in_days = 7`。
-   - 新しい AWS プロバイダ `hashicorp/archive`(空の関数の zip を作るため)が `init` で入る。
+見るもの:
+
+- API Gateway、NAT Gateway、RDS、Secrets Manager、WAF、Route 53 / ACM(独自ドメイン)が含まれない。
+- DynamoDB の容量: 出力 `dynamodb_total_capacity` が RCU 25 以下、WCU 25 以下(23)。
+- 画面の S3 とバケットポリシーが作り直しにならない(CloudFront の配信は更新のみ)。
+- CloudWatch のロググループの `retention_in_days = 7`。
+- 新しい AWS プロバイダ `hashicorp/archive`(空の関数の zip を作るため)が `init` で入る。
+
 5. `terraform apply`。
 6. 出力 `api_function_name` を控える(`scripts/deploy-api.sh` が使う)。コードを上げるまで、`/api/*` は 503(`not_deployed`)を返す。
 
