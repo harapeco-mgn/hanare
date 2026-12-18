@@ -10,6 +10,7 @@ import {
   InvalidNameError,
   NAME_MAX_LENGTH,
   NameTakenError,
+  claimLoginAttempt,
   createUser,
   getLoginRecord,
   getUserByName,
@@ -17,6 +18,7 @@ import {
   recordLoginFailure,
   resetLoginFailures,
   toNameKey,
+  updatePasswordHash,
 } from "./users";
 
 describe("sessions", () => {
@@ -449,5 +451,87 @@ describe("createDb", () => {
   it("条件失敗の判定は名前で見る", () => {
     expect(isConditionalCheckFailed(new Error("x"))).toBe(false);
     expect(isConditionalCheckFailed("x")).toBe(false);
+  });
+});
+
+describe("login attempts(照合の前に枠を確保)", () => {
+  const input = {
+    userId: "u1",
+    displayName: "Hanako",
+    passwordHash: "ph",
+    recoveryHash: "rh",
+    createdAt: new Date(0),
+  };
+
+  it("1〜5 回目は照合してよく、6 回目以降は拒否(5 回目の枠で期限が入る)", async () => {
+    const db = createMemoryDb();
+    await createUser(db, input);
+    for (let i = 1; i <= 5; i++) {
+      expect(await claimLoginAttempt(db, "hanako", 1000)).toEqual({
+        found: true,
+        allowed: true,
+        attemptCount: i,
+      });
+    }
+    expect((await getLoginRecord(db, "hanako"))!.locked_until).toBe(1900);
+    for (const i of [6, 7]) {
+      expect(await claimLoginAttempt(db, "hanako", 1100)).toEqual({
+        found: true,
+        allowed: false,
+        attemptCount: i,
+      });
+    }
+    expect((await getLoginRecord(db, "hanako"))!.locked_until).toBe(1900);
+  });
+
+  it("同時に 20 本来ても、照合してよいのは 5 本だけ", async () => {
+    const db = createMemoryDb();
+    await createUser(db, input);
+    const rs = await Promise.all(
+      Array.from({ length: 20 }, () => claimLoginAttempt(db, "hanako", 1000)),
+    );
+    expect(rs.filter((r) => r.found && r.allowed)).toHaveLength(5);
+  });
+
+  it("期限が過ぎたら 1 回目から数え直す。成功の reset で 0 に戻る", async () => {
+    const db = createMemoryDb();
+    await createUser(db, input);
+    for (let i = 0; i < 6; i++) await claimLoginAttempt(db, "hanako", 1000);
+    expect(await claimLoginAttempt(db, "hanako", 1900)).toEqual({
+      found: true,
+      allowed: true,
+      attemptCount: 1,
+    });
+    await resetLoginFailures(db, "hanako");
+    expect(await getLoginRecord(db, "hanako")).toMatchObject({ failed_count: 0, locked_until: 0 });
+  });
+
+  it("いない名前は found:false", async () => {
+    expect(await claimLoginAttempt(createMemoryDb(), "ghost", 0)).toEqual({ found: false });
+  });
+});
+
+describe("updatePasswordHash", () => {
+  const input = {
+    userId: "u1",
+    displayName: "Hanako",
+    passwordHash: "old",
+    recoveryHash: "rh",
+    createdAt: new Date(0),
+  };
+
+  it("期待した古い値のときだけ書く", async () => {
+    const db = createMemoryDb();
+    await createUser(db, input);
+    expect(await updatePasswordHash(db, "hanako", "other", "new")).toBe(false);
+    expect((await getLoginRecord(db, "hanako"))!.password_hash).toBe("old");
+    expect(await updatePasswordHash(db, "hanako", "old", "new")).toBe(true);
+    expect((await getLoginRecord(db, "hanako"))!.password_hash).toBe("new");
+    expect(await updatePasswordHash(db, "ghost", "old", "new")).toBe(false);
+  });
+
+  it("条件の失敗以外のエラーはそのまま投げる", async () => {
+    const broken = { send: async () => Promise.reject(new Error("boom")) };
+    await expect(updatePasswordHash(broken, "x", "a", "b")).rejects.toThrow("boom");
   });
 });
