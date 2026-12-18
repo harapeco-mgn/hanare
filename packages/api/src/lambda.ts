@@ -18,4 +18,4 @@ export function stripApiPrefix(rawPath: string): string {
 const inner = handle(createApp());
 
 export const handler: typeof inner = (event, context) =>
-  inner({ ...event, rawPath: stripApiPrefix(event.rawPath) } as typeof event, context);
+  inner("rawPath" in event ? { ...event, rawPath: stripApiPrefix(event.rawPath) } : event, context);
