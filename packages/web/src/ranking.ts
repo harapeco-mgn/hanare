@@ -10,6 +10,14 @@ export const RANKING_LIMIT = 20;
 export const NAME_SHOW_MAX = 12;
 /** 取り終えてから、次に取りに行ってよいまでの最短の間隔。API 側にも 30 秒の保持があるので連打を止めるだけ。 */
 export const RELOAD_COOLDOWN_MS = 5_000;
+/** `Retry-After` で待つ長さの上限。中間経路が極端に大きな値を返しても、更新が効かなくなりきらないように。 */
+export const RETRY_AFTER_MAX_MS = 60_000;
+
+/** 取り終えた時刻から、次に取りに行ってよい時刻を決める。 */
+export function nextAllowedAt(finishedAt: number, retryAfterSec: number | null): number {
+  const wanted = retryAfterSec === null ? 0 : retryAfterSec * 1000;
+  return finishedAt + Math.max(RELOAD_COOLDOWN_MS, Math.min(wanted, RETRY_AFTER_MAX_MS));
+}
 
 export interface RankingRow {
   rank: number;
@@ -90,6 +98,8 @@ export class RankingBoard {
   #state: RankingState = { kind: "idle" };
   #inflight: Promise<RankingState> | null = null;
   #nextAt = 0;
+  /** `#nextAt` を決めた時刻(取り終えた時刻)。 */
+  #finishedAt = 0;
   readonly #client: ApiClient;
   readonly #nowMs: () => number;
 
@@ -104,29 +114,39 @@ export class RankingBoard {
 
   /** 今すぐ取りに行ってよいか(更新ボタンの有効・無効に使う)。 */
   get ready(): boolean {
-    return this.#inflight === null && this.#nowMs() >= this.#nextAt;
+    if (this.#inflight !== null) return false;
+    const now = this.#nowMs();
+    // 時計が取り終えた時刻より戻っていたら、待ちを今を基準に引き直す(待ちが延びない)。
+    if (now < this.#finishedAt) {
+      this.#nextAt = now + (this.#nextAt - this.#finishedAt);
+      this.#finishedAt = now;
+    }
+    return now >= this.#nextAt;
   }
 
   load(): Promise<RankingState> {
     if (this.#inflight !== null) return this.#inflight;
     if (!this.ready) return Promise.resolve(this.#state);
     this.#state = { kind: "loading" };
-    const p = this.#run().then((state) => {
-      this.#state = state;
-      this.#inflight = null;
-      return state;
-    });
+    const p = this.#run()
+      .then((state) => {
+        this.#state = state;
+        return state;
+      })
+      .finally(() => {
+        this.#inflight = null;
+      });
     this.#inflight = p;
     return p;
   }
 
   async #run(): Promise<RankingState> {
-    let wait = RELOAD_COOLDOWN_MS;
+    let retryAfterSec: number | null = null;
     let state: RankingState;
     try {
       const r = await this.#client.request("GET", "/rankings");
       if (!r.ok) {
-        if (r.retryAfterSec !== null) wait = Math.max(wait, r.retryAfterSec * 1000);
+        retryAfterSec = r.retryAfterSec;
         state = {
           kind: "failed",
           reason: r.kind === "network" ? "network" : r.kind === "busy" ? "busy" : "server",
@@ -143,7 +163,13 @@ export class RankingBoard {
     } catch {
       state = { kind: "failed", reason: "network" };
     }
-    this.#nextAt = this.#nowMs() + wait;
+    try {
+      this.#finishedAt = this.#nowMs();
+      this.#nextAt = nextAllowedAt(this.#finishedAt, retryAfterSec);
+    } catch {
+      this.#finishedAt = 0;
+      this.#nextAt = 0;
+    }
     return state;
   }
 }

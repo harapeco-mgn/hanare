@@ -5,10 +5,12 @@ import {
   NAME_SHOW_MAX,
   RANKING_LIMIT,
   RELOAD_COOLDOWN_MS,
+  RETRY_AFTER_MAX_MS,
   RankingBoard,
   buildRows,
   cleanName,
   isSelf,
+  nextAllowedAt,
   rowText,
   stateNote,
 } from "./ranking";
@@ -234,5 +236,77 @@ describe("RankingBoard", () => {
   it("本文が JSON でない成功は server", async () => {
     const { board } = setup(() => new Response("<html>", { status: 200 }));
     expect(await board.load()).toEqual({ kind: "failed", reason: "server" });
+  });
+
+  it("429 の Retry-After も busy として待つ", async () => {
+    const { board, calls, clock } = setup(
+      () => new Response("{}", { status: 429, headers: { "retry-after": "20" } }),
+    );
+    expect(await board.load()).toEqual({ kind: "failed", reason: "busy" });
+    clock.now += 19_000;
+    await board.load();
+    expect(calls).toHaveLength(1);
+    clock.now += 1_000;
+    await board.load();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("Retry-After が極端に大きくても、60 秒で頭打ち", async () => {
+    const { board, calls, clock } = setup(
+      () => new Response("{}", { status: 503, headers: { "retry-after": "999999" } }),
+    );
+    await board.load();
+    clock.now += RETRY_AFTER_MAX_MS - 1;
+    expect(board.ready).toBe(false);
+    clock.now += 1;
+    expect(board.ready).toBe(true);
+    await board.load();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("時計が戻っても、待ちは延びない(今を基準に引き直す)", async () => {
+    const { board, clock } = setup(() => ok([entry(1)]));
+    await board.load();
+    clock.now -= 3_600_000;
+    expect(board.ready).toBe(false);
+    clock.now += RELOAD_COOLDOWN_MS - 1;
+    expect(board.ready).toBe(false);
+    clock.now += 1;
+    expect(board.ready).toBe(true);
+  });
+
+  it("client が投げても failed(network) で、取得中のまま残らない", async () => {
+    const client = {
+      request: () => Promise.reject(new Error("x")),
+    } as unknown as ConstructorParameters<typeof RankingBoard>[0];
+    const clock = { now: 0 };
+    const board = new RankingBoard(client, () => clock.now);
+    expect(await board.load()).toEqual({ kind: "failed", reason: "network" });
+    clock.now += RELOAD_COOLDOWN_MS;
+    expect(board.ready).toBe(true);
+  });
+
+  it("時計が投げても、取得中のまま残らない", async () => {
+    let broken = false;
+    const client = createApiClient(async () => ok([entry(1)]));
+    const board = new RankingBoard(client, () => {
+      if (broken) throw new Error("clock");
+      return 0;
+    });
+    broken = false;
+    const p = board.load();
+    broken = true;
+    expect((await p).kind).toBe("rows");
+    broken = false;
+    expect(board.ready).toBe(true);
+  });
+});
+
+describe("nextAllowedAt", () => {
+  it("Retry-After が無ければ最短の間隔、あっても上限まで", () => {
+    expect(nextAllowedAt(100, null)).toBe(100 + RELOAD_COOLDOWN_MS);
+    expect(nextAllowedAt(100, 1)).toBe(100 + RELOAD_COOLDOWN_MS);
+    expect(nextAllowedAt(100, 30)).toBe(100 + 30_000);
+    expect(nextAllowedAt(100, 1e9)).toBe(100 + RETRY_AFTER_MAX_MS);
   });
 });

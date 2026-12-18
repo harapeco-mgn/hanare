@@ -53,14 +53,18 @@ export function initRanking(board: RankingBoard, account: Account): void {
         list.append(li);
       }
     }
-    reload.disabled = state.kind === "loading" || !board.ready;
+    const disable = state.kind === "loading" || !board.ready;
+    // 押した更新ボタンが無効になるとフォーカスが消えるので、閉じるボタンへ移す。
+    if (disable && document.activeElement === reload) close.focus();
+    reload.disabled = disable;
   }
 
   async function load(): Promise<void> {
     const pending = board.load();
     draw(board.state);
     const state = await pending;
-    draw(state);
+    // 閉じている間に届いた応答では描かない(開いたときに board.state で描き直す)。
+    if (!overlay.hidden) draw(state);
   }
 
   function open(): void {
