@@ -197,6 +197,61 @@
         background: #f3f0e2;
         border-radius: 6px;
       }
+      #ranking {
+        z-index: 20;
+        background: rgba(20, 18, 30, 0.45);
+      }
+      #ranking .panel {
+        box-sizing: border-box;
+        width: min(92vw, 380px);
+        max-height: 96dvh;
+        overflow: auto;
+        background: #fff;
+        align-items: stretch;
+      }
+      #ranking h2 {
+        margin: 0;
+        font-size: 20px;
+        text-align: center;
+      }
+      #ranking-note {
+        margin: 0;
+        min-height: 1.4em;
+        font-size: 14px;
+        text-align: center;
+      }
+      #ranking-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      #ranking-list li {
+        display: grid;
+        grid-template-columns: 3.5em minmax(0, 1fr) auto;
+        gap: 8px;
+        padding: 4px 8px;
+        font-size: 16px;
+        border-radius: 6px;
+      }
+      #ranking-list li.self {
+        background: #f3f0e2;
+        font-weight: bold;
+      }
+      #ranking-list .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #ranking-list .rank,
+      #ranking-list .score {
+        font-variant-numeric: tabular-nums;
+      }
+      #ranking-list .score {
+        text-align: right;
+      }
       .link-button {
         border-color: transparent;
         background: transparent;
@@ -223,6 +278,7 @@
         <button id="start" type="button"></button>
         <button id="mute-title" type="button" aria-pressed="false"></button>
         <button id="account-title" type="button" class="account-open"></button>
+        <button id="ranking-title" type="button" class="ranking-open link-button"></button>
       </div>
     </div>
     <div id="result" class="overlay" role="status" hidden>
@@ -238,6 +294,7 @@
           <button id="share" type="button" aria-disabled="true" hidden></button>
           <button id="mute-result" type="button" aria-pressed="false"></button>
           <button id="account-result" type="button" class="account-open"></button>
+          <button id="ranking-result" type="button" class="ranking-open link-button"></button>
         </div>
       </div>
     </div>
@@ -366,6 +423,22 @@
           <button id="logout" type="button" data-text="logoutSubmit"></button>
         </section>
         <button id="account-close" type="button" class="link-button" data-text="close"></button>
+      </div>
+    </div>
+    <div
+      id="ranking"
+      class="overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ranking-heading"
+      hidden
+    >
+      <div class="panel">
+        <h2 id="ranking-heading" data-text="title"></h2>
+        <p id="ranking-note" role="status" hidden></p>
+        <ol id="ranking-list"></ol>
+        <button id="ranking-reload" type="button" data-text="reload"></button>
+        <button id="ranking-close" type="button" class="link-button" data-text="close"></button>
       </div>
     </div>
     <script type="module" src="/src/dom/main.ts"></script>
