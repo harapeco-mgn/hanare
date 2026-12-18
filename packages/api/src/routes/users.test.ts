@@ -132,6 +132,49 @@ describe("POST /users", () => {
     expect(res.status).toBe(413);
   });
 
+  it("Content-Length が無い(チャンク)でも上限を超える本文は 413", async () => {
+    const { app } = setup();
+    const chunk = new TextEncoder().encode("x".repeat(1024));
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        if (sent >= 4) return ctrl.close();
+        sent++;
+        ctrl.enqueue(chunk);
+      },
+    });
+    const res = await app.request("/users", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    });
+    expect(res.headers.get("content-length")).toBeNull();
+    expect(res.status).toBe(413);
+  });
+
+  it("既存の名前は scrypt を走らせる前に 409(壊れたパラメータで走れば 500 になる)", async () => {
+    const shared = createMemoryDb();
+    await setup({ db: shared }).post({ name: "taro", password: PW });
+    const dup = setup({ db: shared, scryptParams: { N: 3, r: 8, p: 1 } });
+    const res = await dup.post({ name: "TARO", password: PW });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "name_taken" });
+    expect(dup.lines.join("\n")).not.toContain("failed");
+  });
+
+  it("先行確認をすり抜けた競合も条件付き書き込みで 409", async () => {
+    const shared = createMemoryDb();
+    await setup({ db: shared }).post({ name: "taro", password: PW });
+    // 先行確認(GetCommand)だけ「いない」を返す
+    const racy = {
+      send: (cmd: { constructor: { name: string } }) =>
+        cmd.constructor.name === "GetCommand" ? Promise.resolve({}) : shared.send(cmd as never),
+    };
+    const res = await setup({ db: racy as never }).post({ name: "taro", password: PW });
+    expect(res.status).toBe(409);
+  });
+
   it("余分な項目(メールアドレスなど)は読まず、保存もしない", async () => {
     const { post, db } = setup();
     await post({ name: "taro", password: PW, email: "a@example.com" });

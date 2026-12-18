@@ -4,7 +4,7 @@ import { hashRecoveryCode } from "../auth/recovery-code";
 import { validateDisplayName, validatePassword } from "../auth/name-rules";
 import { hashPassword, type ScryptParams } from "../auth/secret-hash";
 import type { Db } from "../db/client";
-import { createUser, NameTakenError } from "../db/users";
+import { createUser, getUserByName, NameTakenError } from "../db/users";
 import { logEvent, type LogSink } from "../log";
 
 export interface UsersDeps {
@@ -48,6 +48,15 @@ export function mountUsers(app: Hono, deps: UsersDeps): void {
       if (!name.ok) return c.json({ error: name.problem }, 400);
       const password = input["password"];
       if (!validatePassword(password)) return c.json({ error: "invalid_password" }, 400);
+
+      // 重複は scrypt を走らせる前に弾く(同名の連打で CPU を使わせない)。
+      // 競合(同時登録)は createUser の条件付き書き込みが守る。
+      try {
+        if (await getUserByName(deps.db(), name.name)) return c.json({ error: "name_taken" }, 409);
+      } catch (e) {
+        logEvent(deps.log, "error", "user_register_failed", { error: e });
+        return c.json({ error: "internal" }, 500);
+      }
 
       const nowMs = deps.nowMs();
       const userId = deps.newUserId(nowMs);

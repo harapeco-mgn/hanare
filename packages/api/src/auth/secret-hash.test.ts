@@ -75,6 +75,40 @@ describe("secret-hash", () => {
     expect(await verifySecret("pw-12345", cut)).toBe(false);
   });
 
+  it("範囲外・桁あふれ・小数・負の保存形は false(例外にしない)", async () => {
+    const h = await hashSecret("pw-12345", FAST);
+    const [, , salt, key] = h.split("$");
+    for (const params of [
+      "N=1,r=8,p=1",
+      "N=262144,r=8,p=1", // 2^18
+      "N=4294967297,r=8,p=1", // 2^32+1
+      "N=4294967296,r=8,p=1", // 2^32
+      "N=16,r=17,p=1",
+      "N=16,r=8,p=5",
+      "N=131072,r=16,p=1", // メモリ上限超え
+      "N=131072,r=1,p=1", // N が 2^(16r) 以上
+      "N=16,r=8,p=0",
+      "N=-16,r=8,p=1",
+      "N=16.5,r=8,p=1",
+      "N=16,r=8.5,p=1",
+      `N=${"9".repeat(400)},r=8,p=1`,
+      `N=16,r=8,p=${"9".repeat(400)}`,
+      "N=16,r=-1,p=1",
+    ]) {
+      expect(await verifySecret("pw-12345", `scrypt$${params}$${salt}$${key}`)).toBe(false);
+    }
+  });
+
+  it("範囲の端(N=2^1 と 2^17)は受け付ける", async () => {
+    for (const params of [
+      { N: 2, r: 1, p: 1 },
+      { N: 2 ** 17, r: 8, p: 1 },
+    ]) {
+      const stored = await hashSecret("pw-12345", params);
+      expect(await verifySecret("pw-12345", stored)).toBe(true);
+    }
+  });
+
   it("本番のパラメータで往復できる(別名 hashPassword / verifyPassword)", async () => {
     expect(SCRYPT_PARAMS.N).toBe(32768);
     const h = await hashPassword("pw-12345");

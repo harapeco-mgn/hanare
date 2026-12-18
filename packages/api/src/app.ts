@@ -2,7 +2,7 @@ import { RULE_VERSION } from "@hanare/rules";
 import { Hono } from "hono";
 import { createDb, type Db } from "./db/client";
 import { newSeed, newSessionId } from "./ids";
-import type { LogSink } from "./log";
+import { logEvent, type LogSink } from "./log";
 import { newRecoveryCode } from "./auth/recovery-code";
 import { parseBlocklist } from "./auth/name-rules";
 import { mountSessions, type SessionsDeps } from "./routes/sessions";
@@ -20,6 +20,13 @@ export function createApp(deps: AppDeps = {}): Hono {
   let db: Db | undefined = deps.db;
   const log: LogSink = deps.log ?? ((line) => console.log(line));
 
+  // 不適切な言葉の一覧は環境変数から(語はリポジトリに置かない)。未設定なら弾かないので、起動時に警告する。
+  // 明示的に渡されたとき(テストなど)は警告しない。語そのものはログに出さない。
+  const nameBlocklist = deps.nameBlocklist ?? parseBlocklist(process.env["NAME_BLOCKLIST"]);
+  if (!deps.nameBlocklist && nameBlocklist.length === 0) {
+    logEvent(log, "warn", "name_blocklist_empty");
+  }
+
   app.get("/health", (c) => c.json({ ok: true, ruleVersion: RULE_VERSION }));
   mountSessions(app, {
     db: () => (db ??= createDb()),
@@ -33,8 +40,7 @@ export function createApp(deps: AppDeps = {}): Hono {
     nowMs: deps.nowMs ?? (() => Date.now()),
     newUserId: deps.newUserId ?? ((ms) => newSessionId(ms)),
     newRecoveryCode: deps.newRecoveryCode ?? (() => newRecoveryCode()),
-    // 不適切な言葉の一覧は環境変数から(語はリポジトリに置かない)。未設定なら弾かない。
-    nameBlocklist: deps.nameBlocklist ?? parseBlocklist(process.env["NAME_BLOCKLIST"]),
+    nameBlocklist,
     ...(deps.scryptParams ? { scryptParams: deps.scryptParams } : {}),
     log,
   });
