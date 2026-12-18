@@ -11,6 +11,7 @@ import { mountRankings } from "./routes/rankings";
 import { mountRecover } from "./routes/recover";
 import { mountResult } from "./routes/result";
 import { mountSessions, type SessionsDeps } from "./routes/sessions";
+import { mountWithdraw } from "./routes/withdraw";
 import { mountUsers, type UsersDeps } from "./routes/users";
 
 export type AppDeps = Partial<Omit<SessionsDeps, "db">> &
@@ -18,6 +19,8 @@ export type AppDeps = Partial<Omit<SessionsDeps, "db">> &
     db?: Db;
     // 署名の鍵。未指定なら SSM Parameter Store(環境変数 SESSION_KEY_PARAM のパラメータ名)から読む。
     getSigningKey?: GetSigningKey;
+    // 退会のバッチ間の待ち。テストで即時にするため。
+    sleep?: (ms: number) => Promise<void>;
   };
 
 export function createApp(deps: AppDeps = {}): Hono {
@@ -75,6 +78,13 @@ export function createApp(deps: AppDeps = {}): Hono {
     nowMs,
     getSigningKey,
     log,
+  });
+  mountWithdraw(app, {
+    db: () => (db ??= createDb()),
+    nowMs,
+    getSigningKey,
+    log,
+    ...(deps.sleep ? { sleep: deps.sleep } : {}),
   });
   mountRankings(app, { db: () => (db ??= createDb()), nowMs, log });
   app.notFound((c) => c.json({ error: "not_found" }, 404));

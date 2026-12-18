@@ -1,4 +1,10 @@
-import { BatchGetCommand, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  BatchGetCommand,
+  DeleteCommand,
+  GetCommand,
+  PutCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 import { isConditionalCheckFailed, type Db } from "./client";
 import { LOGIN_LOCK_SECONDS, LOGIN_MAX_FAILURES, TABLES } from "./config";
 
@@ -117,6 +123,33 @@ export async function getLoginRecord(db: Db, displayName: string): Promise<UserI
     new GetCommand({ TableName: TABLES.users, Key: { name_key: nameKey } }),
   );
   return out.Item as UserItem | undefined;
+}
+
+// 本人確認専用(退会)。name_key で引く。ハッシュを含む保存形なので、レスポンスやログに渡さないこと。
+export async function getLoginRecordByKey(db: Db, nameKey: string): Promise<UserItem | undefined> {
+  const out = await db.send(
+    new GetCommand({ TableName: TABLES.users, Key: { name_key: nameKey } }),
+  );
+  return out.Item as UserItem | undefined;
+}
+
+// 退会。user_id が一致するときだけ消す(退会後に同じ名前を別人が取り直していても、その人は消さない)。
+// 既に無い・別人のときは何もせず false(再実行しても結果は同じ)。
+export async function deleteUser(db: Db, nameKey: string, userId: string): Promise<boolean> {
+  try {
+    await db.send(
+      new DeleteCommand({
+        TableName: TABLES.users,
+        Key: { name_key: nameKey },
+        ConditionExpression: "user_id = :uid",
+        ExpressionAttributeValues: { ":uid": userId },
+      }),
+    );
+    return true;
+  } catch (e) {
+    if (isConditionalCheckFailed(e)) return false;
+    throw e;
+  }
 }
 
 // トークンの照合専用。秘密(ハッシュ)を含まない項目だけを読む。無ければ undefined(退会済み・存在しない)。
