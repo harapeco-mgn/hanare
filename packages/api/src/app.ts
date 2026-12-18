@@ -3,9 +3,15 @@ import { Hono } from "hono";
 import { createDb, type Db } from "./db/client";
 import { newSeed, newSessionId } from "./ids";
 import type { LogSink } from "./log";
+import { newRecoveryCode } from "./auth/recovery-code";
+import { parseBlocklist } from "./auth/name-rules";
 import { mountSessions, type SessionsDeps } from "./routes/sessions";
+import { mountUsers, type UsersDeps } from "./routes/users";
 
-export type AppDeps = Partial<Omit<SessionsDeps, "db">> & { db?: Db };
+export type AppDeps = Partial<Omit<SessionsDeps, "db">> &
+  Partial<Pick<UsersDeps, "newUserId" | "newRecoveryCode" | "nameBlocklist" | "scryptParams">> & {
+    db?: Db;
+  };
 
 export function createApp(deps: AppDeps = {}): Hono {
   const app = new Hono();
@@ -20,6 +26,16 @@ export function createApp(deps: AppDeps = {}): Hono {
     nowMs: deps.nowMs ?? (() => Date.now()),
     newSeed: deps.newSeed ?? newSeed,
     newSessionId: deps.newSessionId ?? ((ms) => newSessionId(ms)),
+    log,
+  });
+  mountUsers(app, {
+    db: () => (db ??= createDb()),
+    nowMs: deps.nowMs ?? (() => Date.now()),
+    newUserId: deps.newUserId ?? ((ms) => newSessionId(ms)),
+    newRecoveryCode: deps.newRecoveryCode ?? (() => newRecoveryCode()),
+    // 不適切な言葉の一覧は環境変数から(語はリポジトリに置かない)。未設定なら弾かない。
+    nameBlocklist: deps.nameBlocklist ?? parseBlocklist(process.env["NAME_BLOCKLIST"]),
+    ...(deps.scryptParams ? { scryptParams: deps.scryptParams } : {}),
     log,
   });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
