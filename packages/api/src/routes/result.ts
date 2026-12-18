@@ -1,4 +1,4 @@
-import { verifyRecord } from "@hanare/rules";
+import { RULE_VERSION, verifyRecord } from "@hanare/rules";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { requireAuth } from "../auth/require-auth";
@@ -42,8 +42,8 @@ export function replayRecord(seed: number, record: unknown): ReplayResult {
 //   413 / 415 / 400           本文の大きさ・種類・JSON の壊れ(ほかのルートと同じ)
 //   422 invalid_record        記録が受け付けられない(長すぎ・配列でない・無効な操作・終わりに達しない)。
 //                             理由の細目は応答に出さず、ログに理由コードだけ残す。
-//   409 session_unavailable   セッションが無い / 期限切れ / 他人のもの / 提出済み(区別しない)
-//   500 internal
+//   409 session_unavailable   セッションが無い / 期限切れ / 他人のもの / 提出済み / 旧版(区別しない)
+//   500 internal              サーバーの異常(DB の失敗、再生中の内部の例外)
 //
 // 順序が大事:
 //   1. 記録を再生して検証する(失敗してもセッションは使い切らない。ここまでは何も書かない)。
@@ -115,9 +115,28 @@ export function mountResult(app: Hono, deps: ResultDeps): void {
           return unavailable("session-unavailable");
         }
 
-        // 種・版はセッションに保存したものだけを使う(リクエストの rule_version は読まない)。
+        // 古い版のセッションは提出できない扱いにする。版ごとの rules のレジストリを持たないので、
+        // 現行の rules で再生すると、旧版の板(score_attack#v<旧>)に新ルールの点数が載ってしまう。
+        // セッションの有効期限は短いので影響は限られる。RULE_VERSION を上げるときは、
+        // 古い記録は捨てる前提(再生できるのは、そのセッションの版と同じ版の rules だけ)。
+        // 何も書かず、セッションも使い切らない。
+        if (session.rule_version !== RULE_VERSION) return unavailable("rule-version-mismatch");
+
+        // 種はセッションに保存したものだけを使う(リクエストの rule_version は読まない)。
         const replay = replayRecord(session.seed, record);
-        if (!replay.ok) return rejectRecord(replay.reason);
+        if (!replay.ok) {
+          // unreadable は rules 内部の例外。JSON 由来の配列では起きないので、クライアントの誤りではなく
+          // サーバーの異常として扱う(記録の中身は出さない)。
+          if (replay.reason === "unreadable") {
+            logEvent(deps.log, "error", "result_error", {
+              session_id: sessionId,
+              user_id: userId,
+              reason: replay.reason,
+            });
+            return c.json({ error: "internal" }, 500);
+          }
+          return rejectRecord(replay.reason);
+        }
 
         try {
           await markSubmitted(deps.db(), sessionId, nowSec, userId);

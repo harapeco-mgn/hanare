@@ -122,19 +122,37 @@ describe("POST /sessions/:id/result", () => {
   });
 
   it("AC-6: board はセッションの rule_version から決まる(リクエストの値は無視)", async () => {
-    const { db, loginAs, submit, scoreCount } = setup();
+    const { db, loginAs, newSession, submit, scoreCount } = setup();
     const cookie = await loginAs("Hanako");
-    await createSession(db, {
-      sessionId: "S1",
-      seed: SEED,
-      ruleVersion: 7,
-      nowSec: Math.floor(T0 / 1000),
-    });
-    const res = await submit("S1", cookie, { record: RECORD, rule_version: RULE_VERSION });
+    await newSession("S1");
+    const res = await submit("S1", cookie, { record: RECORD, rule_version: 999 });
     expect(res.status).toBe(200);
-    expect((await getScore(db, "S1"))?.board).toBe(boardName("score_attack", 7));
-    expect((await getScore(db, "S1"))?.board).toBe("score_attack#v7");
+    expect((await getScore(db, "S1"))?.board).toBe(boardName("score_attack", RULE_VERSION));
+    expect((await getScore(db, "S1"))?.board).toBe(`score_attack#v${RULE_VERSION}`);
     expect(scoreCount()).toBe(1);
+  });
+
+  it("AC-6: 古い版のセッションは 409。scores に何も残らず、セッションは playing のまま", async () => {
+    const { db, loginAs, submit, scoreCount, lines } = setup();
+    const cookie = await loginAs("Hanako");
+    for (const [id, v] of [
+      ["S0", 0],
+      ["S1", RULE_VERSION - 1],
+      ["S2", RULE_VERSION + 1],
+    ] as const) {
+      await createSession(db, {
+        sessionId: id,
+        seed: SEED,
+        ruleVersion: v,
+        nowSec: Math.floor(T0 / 1000),
+      });
+      const res = await submit(id, cookie, { record: RECORD, rule_version: RULE_VERSION });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "session_unavailable" });
+      expect((await getSession(db, id))?.status).toBe("playing");
+    }
+    expect(scoreCount()).toBe(0);
+    expect(lines.join("\n")).toContain("rule-version-mismatch");
   });
 
   it("AC-2: 2 回目の送信は拒否される(409)。scores は 1 件のまま", async () => {
@@ -287,13 +305,17 @@ describe("POST /sessions/:id/result", () => {
     });
 
     it("user_id が他人に刻まれた playing のセッションは、前置きの検査でも弾く", async () => {
-      const { loginAs, newSession, submit, db } = setup();
+      const { loginAs, newSession, submit, db, scoreCount } = setup();
       const b = await loginAs("Taro");
       await loginAs("Hanako");
       await newSession("S1");
       const row = db.tables.get(TABLES.sessions)!.get("S1")!;
       row["user_id"] = "U2";
-      expect((await submit("S1", b, { record: RECORD })).status).toBe(409);
+      const res = await submit("S1", b, { record: RECORD });
+      expect(res.status).toBe(409);
+      expect((await getSession(db, "S1"))?.status).toBe("playing");
+      expect((await getSession(db, "S1"))?.user_id).toBe("U2");
+      expect(scoreCount()).toBe(0);
     });
 
     it("他人の session_id でも、種を知らない記録は 422 で、セッションを使い切らせない", async () => {
