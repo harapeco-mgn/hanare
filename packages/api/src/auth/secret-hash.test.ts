@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 比較関数の呼び出しを記録する(中身は本物のまま)。
-const tse = vi.hoisted(() => ({ calls: [] as Array<[Buffer, Buffer]> }));
+const tse = vi.hoisted(() => ({ calls: [] as Array<[Buffer, Buffer]>, scrypts: 0 }));
 vi.mock("node:crypto", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:crypto")>();
   return {
     ...actual,
+    scrypt: (...args: Parameters<typeof actual.scrypt>) => {
+      tse.scrypts++;
+      return actual.scrypt(...args);
+    },
     timingSafeEqual: (a: Buffer, b: Buffer) => {
       tse.calls.push([a, b]);
       return actual.timingSafeEqual(a, b);
@@ -19,12 +23,16 @@ import {
   verifySecret,
   SCRYPT_PARAMS,
   hashPassword,
+  needsRehash,
 } from "./secret-hash";
 
 const FAST = { N: 16, r: 8, p: 1 };
 
 describe("secret-hash", () => {
-  beforeEach(() => (tse.calls.length = 0));
+  beforeEach(() => {
+    tse.calls.length = 0;
+    tse.scrypts = 0;
+  });
 
   it("保存形にパラメータとソルトを含み、平文を含まない", async () => {
     const h = await hashSecret("correct horse", FAST, Buffer.alloc(16, 1));
@@ -114,5 +122,34 @@ describe("secret-hash", () => {
     const h = await hashPassword("pw-12345");
     expect(h).toContain("N=32768,r=8,p=1");
     expect(await verifyPassword("pw-12345", h)).toBe(true);
+  });
+
+  it("鍵・ソルトの長さが決まりと違う保存値は、scrypt を走らせる前に false", async () => {
+    const h = await hashSecret("pw-12345", FAST);
+    const [head, params, salt, key] = h.split("$");
+    const short = Buffer.alloc(8, 1).toString("base64url");
+    const long = Buffer.alloc(200, 1).toString("base64url");
+    tse.scrypts = 0;
+    for (const bad of [
+      [head, params, short, key],
+      [head, params, long, key],
+      [head, params, salt, short],
+      [head, params, salt, long],
+    ]) {
+      expect(await verifySecret("pw-12345", bad.join("$"))).toBe(false);
+    }
+    expect(tse.scrypts).toBe(0);
+    expect(await verifySecret("pw-12345", h)).toBe(true);
+    expect(tse.scrypts).toBe(1);
+  });
+
+  it("needsRehash: どれか 1 つでも目標より弱ければ true、同じか強ければ false、壊れていれば false", async () => {
+    const target = { N: 32, r: 8, p: 2 };
+    expect(needsRehash(await hashSecret("pw-12345", { N: 16, r: 8, p: 2 }), target)).toBe(true);
+    expect(needsRehash(await hashSecret("pw-12345", { N: 32, r: 4, p: 2 }), target)).toBe(true);
+    expect(needsRehash(await hashSecret("pw-12345", { N: 32, r: 8, p: 1 }), target)).toBe(true);
+    expect(needsRehash(await hashSecret("pw-12345", target), target)).toBe(false);
+    expect(needsRehash(await hashSecret("pw-12345", { N: 64, r: 8, p: 2 }), target)).toBe(false);
+    expect(needsRehash("broken", target)).toBe(false);
   });
 });

@@ -190,6 +190,52 @@ export async function recordLoginFailure(
   return { found: false };
 }
 
+export type LoginClaim = { found: false } | { found: true; allowed: boolean; attemptCount: number };
+
+// ログインの試行の枠を、照合の前に 1 つ確保する。recordLoginFailure と同じ原子的な更新で数えるので、
+// 同時に来た要求は別々の番号をもらい、上限(5 回)を超えて試せない。
+//   allowed: 今回の番号が上限以内。false なら照合せずに拒否すること(正しいパスワードでも)。
+//   1〜5 回目は照合してよい(5 回目は、これで失敗するとロックが入る回)。6 回目以降はロック中。
+//   ロック期限が過ぎていれば recordLoginFailure が数え直して 1 回目になる。
+// 判定を戻り値の locked ではなく番号にするのは、locked は 5 回目でも true になるため
+// (それで拒否すると実質 4 回しか試せない)。count が上限以上でロック期限が空の食い違いが
+// 競合で起きても、番号は進むので 6 回目以降は拒否される。
+// 照合に成功したら resetLoginFailures で戻す。失敗したときは何もしなくてよい(もう数えてある)。
+export async function claimLoginAttempt(
+  db: Db,
+  nameKey: string,
+  nowSec: number,
+): Promise<LoginClaim> {
+  const r = await recordLoginFailure(db, nameKey, nowSec);
+  if (!r.found) return { found: false };
+  return { found: true, allowed: r.failedCount <= LOGIN_MAX_FAILURES, attemptCount: r.failedCount };
+}
+
+// パスワードのハッシュを強い値に保存し直す。取得してから書くまでの間に変わっていたら(別の更新が先に
+// 入ったら)書かない。書いたら true。
+export async function updatePasswordHash(
+  db: Db,
+  nameKey: string,
+  expectedOldHash: string,
+  newHash: string,
+): Promise<boolean> {
+  try {
+    await db.send(
+      new UpdateCommand({
+        TableName: TABLES.users,
+        Key: { name_key: nameKey },
+        UpdateExpression: "SET password_hash = :new",
+        ConditionExpression: "attribute_exists(name_key) AND password_hash = :old",
+        ExpressionAttributeValues: { ":new": newHash, ":old": expectedOldHash },
+      }),
+    );
+    return true;
+  } catch (e) {
+    if (isConditionalCheckFailed(e)) return false;
+    throw e;
+  }
+}
+
 // 成功したら数えと期限を戻す。名前がなければ行を作らず false。
 export async function resetLoginFailures(db: Db, nameKey: string): Promise<boolean> {
   try {

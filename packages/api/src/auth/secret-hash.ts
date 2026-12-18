@@ -78,7 +78,9 @@ function parse(stored: string): { params: ScryptParams; salt: Buffer; key: Buffe
   if (!isAcceptableParams(params)) return undefined;
   const salt = Buffer.from(parts[2] as string, "base64url");
   const key = Buffer.from(parts[3] as string, "base64url");
-  if (salt.length === 0 || key.length === 0) return undefined;
+  // 長さは hashSecret が決める固定値。違う行は壊れているので、scrypt を走らせる前に弾く
+  // (弾かないと、壊れた行でも最大 128 MiB 分の計算をさせられる)。
+  if (salt.length !== SALT_LENGTH || key.length !== KEY_LENGTH) return undefined;
   return { params, salt, key };
 }
 
@@ -90,6 +92,15 @@ export async function verifySecret(secret: string, stored: string): Promise<bool
   const actual = await derive(secret, parsed.salt, parsed.params);
   if (actual.length !== parsed.key.length) return false;
   return timingSafeEqual(actual, parsed.key);
+}
+
+// 保存値のパラメータが目標より弱いか。ログイン成功時に、強い値で保存し直すかの判断に使う。
+// 壊れた値は false(そもそも検証が通らないので、ここで扱わない)。
+export function needsRehash(stored: string, target: ScryptParams = SCRYPT_PARAMS): boolean {
+  const parsed = parse(stored);
+  if (!parsed) return false;
+  const { N, r, p } = parsed.params;
+  return N < target.N || r < target.r || p < target.p;
 }
 
 export const hashPassword = hashSecret;
