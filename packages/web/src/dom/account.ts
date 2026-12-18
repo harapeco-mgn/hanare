@@ -1,4 +1,5 @@
 import { Account } from "../account";
+import { canClose, trapTarget } from "../accountOverlay";
 import { accountTexts } from "../accountTexts";
 import { createApiClient } from "../api";
 import { browserFetch } from "./http";
@@ -29,7 +30,9 @@ export function initAccount(): void {
     const value = t[node.dataset["text"] ?? ""];
     if (typeof value === "string") node.textContent = value;
   }
+  const closeButton = el<HTMLButtonElement>("account-close");
   let opener: HTMLElement | null = null;
+  let current: View = "login";
 
   function say(text: string): void {
     message.textContent = text;
@@ -37,6 +40,7 @@ export function initAccount(): void {
 
   function show(view: View): void {
     say("");
+    current = view;
     for (const v of views) v.hidden = v.dataset["view"] !== view;
     const user = account.user;
     heading.textContent =
@@ -49,7 +53,7 @@ export function initAccount(): void {
             : view === "code"
               ? accountTexts.codeTitle
               : accountTexts.userTitle(user?.displayName ?? "");
-    el("account-close").hidden = view === "code";
+    closeButton.hidden = view === "code";
     const first = overlay.querySelector<HTMLElement>(
       `[data-view="${view}"] input, [data-view="${view}"] button`,
     );
@@ -64,10 +68,20 @@ export function initAccount(): void {
     }
   }
 
+  /** 通信中は閉じるボタンを押せなくする。 */
+  function syncClose(): void {
+    closeButton.disabled = account.busy;
+  }
+
   function open(): void {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     overlay.hidden = false;
     show(account.user === null ? "login" : "user");
+  }
+
+  /** 利用者の操作(閉じるボタン・Esc)で閉じる。通信中と復旧コードの表示中は無視する。 */
+  function requestClose(): void {
+    if (canClose({ busy: account.busy, view: current })) close();
   }
 
   function close(): void {
@@ -80,6 +94,11 @@ export function initAccount(): void {
   }
 
   function showCode(code: string, note: string): void {
+    // 防御: 覆いが閉じていても、コードは再表示できないので、開き直して必ず見せる。
+    if (overlay.hidden) {
+      opener = null;
+      overlay.hidden = false;
+    }
     codeValue.textContent = code;
     codeNote.textContent = note;
     show("code");
@@ -93,10 +112,13 @@ export function initAccount(): void {
     const buttons = [...form.querySelectorAll<HTMLButtonElement>("button")];
     for (const b of buttons) b.disabled = true;
     say(accountTexts.sending);
+    const pending = run();
+    syncClose();
     try {
-      return await run();
+      return await pending;
     } finally {
       for (const b of buttons) b.disabled = false;
+      syncClose();
     }
   }
 
@@ -141,8 +163,11 @@ export function initAccount(): void {
   el("logout").addEventListener("click", async () => {
     const button = el<HTMLButtonElement>("logout");
     button.disabled = true;
-    const r = await account.logout();
+    const pending = account.logout();
+    syncClose();
+    const r = await pending;
     button.disabled = false;
+    syncClose();
     if (!r.ok) return say(r.message);
     syncOpeners();
     close();
@@ -164,9 +189,27 @@ export function initAccount(): void {
   for (const b of overlay.querySelectorAll<HTMLElement>("[data-go]")) {
     b.addEventListener("click", () => show(b.dataset["go"] as View));
   }
-  el("account-close").addEventListener("click", close);
-  overlay.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !el("account-close").hidden) close();
+  closeButton.addEventListener("click", requestClose);
+  // 覆いの外にフォーカスが出ても効くよう、キーは document で受ける。
+  document.addEventListener("keydown", (e) => {
+    if (overlay.hidden) return;
+    if (e.key === "Escape") {
+      requestClose();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const focusable = [
+      ...overlay.querySelectorAll<HTMLElement>("input, button, a[href], [tabindex]"),
+    ].filter((n) => !n.closest("[hidden]") && !(n instanceof HTMLButtonElement && n.disabled));
+    const target = trapTarget(
+      focusable.indexOf(document.activeElement as HTMLElement),
+      focusable.length,
+      e.shiftKey,
+    );
+    if (target !== null) {
+      e.preventDefault();
+      focusable[target]?.focus();
+    }
   });
   for (const b of openers) b.addEventListener("click", open);
   syncOpeners();
