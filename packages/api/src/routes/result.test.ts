@@ -215,7 +215,6 @@ describe("POST /sessions/:id/result", () => {
         ok: false,
         reason: expect.not.stringMatching(/too-long/),
       });
-      // eslint-disable-next-line no-sparse-arrays
       expect(replayRecord(SEED, [0, , "t"]).ok).toBe(false);
       const sparse = new Array(3);
       expect(replayRecord(SEED, sparse).ok).toBe(false);
