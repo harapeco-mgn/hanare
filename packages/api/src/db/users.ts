@@ -1,4 +1,4 @@
-import { GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { isConditionalCheckFailed, type Db } from "./client";
 import { LOGIN_LOCK_SECONDS, LOGIN_MAX_FAILURES, TABLES } from "./config";
 
@@ -312,4 +312,45 @@ export async function recoverPassword(
     if (isConditionalCheckFailed(e)) return false;
     throw e;
   }
+}
+
+// ランキングが表示名を引く。name_key ごとに公開してよい 2 項目だけを読む(BatchGet 1 回)。
+// 呼び出し側が user_id の一致を確かめる(退会後に同じ名前を別人が取り直した行を除くため)。
+// 無い name_key(退会済み)は結果に含まれない。重複したキーは本物の DynamoDB が拒否するので、ここで除く。
+// 一度に引ける上限は 100 件(本物の上限)。未処理のキーが残ったら例外(部分的な結果を返さない)。
+export const MAX_BATCH_KEYS = 100;
+
+export interface ListedUser {
+  user_id: string;
+  display_name: string;
+}
+
+export async function getListedUsers(
+  db: Db,
+  nameKeys: readonly string[],
+): Promise<Map<string, ListedUser>> {
+  const keys = [...new Set(nameKeys)];
+  const found = new Map<string, ListedUser>();
+  if (keys.length === 0) return found;
+  if (keys.length > MAX_BATCH_KEYS) throw new RangeError("too many keys");
+  const out = await db.send(
+    new BatchGetCommand({
+      RequestItems: {
+        [TABLES.users]: {
+          Keys: keys.map((name_key) => ({ name_key })),
+          ProjectionExpression: "name_key, user_id, display_name",
+        },
+      },
+    }),
+  );
+  if (out.UnprocessedKeys && Object.keys(out.UnprocessedKeys).length > 0) {
+    throw new Error("batch get left unprocessed keys");
+  }
+  for (const row of out.Responses?.[TABLES.users] ?? []) {
+    found.set(String(row["name_key"]), {
+      user_id: String(row["user_id"]),
+      display_name: String(row["display_name"]),
+    });
+  }
+  return found;
 }

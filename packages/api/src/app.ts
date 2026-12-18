@@ -7,6 +7,7 @@ import { newRecoveryCode } from "./auth/recovery-code";
 import { parseBlocklist } from "./auth/name-rules";
 import { createSsmSigningKeyProvider, type GetSigningKey } from "./auth/signing-key";
 import { mountAuth } from "./routes/auth";
+import { mountRankings } from "./routes/rankings";
 import { mountRecover } from "./routes/recover";
 import { mountResult } from "./routes/result";
 import { mountSessions, type SessionsDeps } from "./routes/sessions";
@@ -75,6 +76,7 @@ export function createApp(deps: AppDeps = {}): Hono {
     getSigningKey,
     log,
   });
+  mountRankings(app, { db: () => (db ??= createDb()), log });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
 
   return app;

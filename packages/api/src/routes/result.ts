@@ -66,6 +66,7 @@ export function mountResult(app: Hono, deps: ResultDeps): void {
     }),
     async (c) => {
       const userId = c.get("userId");
+      const nameKey = c.get("nameKey");
       const sessionId = c.req.param("id");
       c.header("Cache-Control", "no-store");
       if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json")) {
@@ -148,6 +149,7 @@ export function mountResult(app: Hono, deps: ResultDeps): void {
           sessionId,
           board: boardName(session.mode, session.rule_version),
           userId,
+          nameKey,
           score: replay.score,
           turns: replay.turns,
           log: record as unknown[],

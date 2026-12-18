@@ -103,6 +103,7 @@ describe("POST /sessions/:id/result", () => {
       score: v.score,
       turns: v.turns,
       user_id: "U1",
+      name_key: "hanako",
       log: RECORD,
     });
     expect(saved?.created_at).toBe(new Date(T0).toISOString());
@@ -393,5 +394,19 @@ describe("POST /sessions/:id/result", () => {
     expect(text).not.toContain(PW);
     expect(text).not.toContain("Hanako");
     expect(text).not.toContain(String(SEED));
+  });
+
+  it("提出した記録が GET /rankings に、登録した表示名で載る", async () => {
+    const { app, loginAs, newSession, submit } = setup();
+    const cookie = await loginAs("Hanako");
+    await newSession("S1");
+    const v = verifyRecord(SEED, RECORD);
+    if (!v.ok) throw new Error("fixture");
+    expect((await submit("S1", cookie, { record: RECORD })).status).toBe(200);
+    const body = await (await app.request("/rankings")).json();
+    expect(body).toEqual({
+      board: boardName("score_attack", RULE_VERSION),
+      entries: [{ rank: 1, name: "Hanako", score: v.score }],
+    });
   });
 });
