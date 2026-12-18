@@ -1,0 +1,19 @@
+# terraform.tfvars にコピーして使う(terraform.tfvars は gitignore 済み。コミットしない)。
+# 実際の値はここに書かない。
+
+bucket_name = ""
+aws_region  = ""
+
+# 表示名に使えない言葉(カンマ区切り)。運営なりすましの名前も入れる。空だと何も弾かない。
+# TF_VAR_name_blocklist 環境変数で渡してもよい。
+name_blocklist = ""
+
+# 署名鍵の SSM パラメータ名(値は別途、人が SecureString で登録する)
+# session_key_param_name = "/hanare/prod/session-key"
+
+# 予約同時実行数。アカウントの同時実行の上限が小さいと apply が失敗する。0 以下で予約しない。
+# reserved_concurrency = 5
+
+# Budgets の通知先(空なら作らない)と月の予算(USD)
+# budget_notification_email = ""
+# budget_limit_usd          = 5

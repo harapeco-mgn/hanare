@@ -124,7 +124,7 @@ terraform apply -var bucket_name=<tfstate 用バケット名> -var aws_region=<�
 
 変数は `bucket_name` / `tags`。出力は `bucket_name` / `distribution_id` / `domain_name`。
 
-作らないもの: ログ、WAF、独自ドメイン、Route 53、ACM、CloudWatch Logs。
+作らないもの: ログ、WAF、独自ドメイン、Route 53、ACM、CloudWatch Logs(API 側は下の「API の初回構築」)。
 
 `envs/prod` の backend は S3 のロック機能を使う。実バケット名は書かず、`init` で渡す。
 
@@ -249,11 +249,89 @@ VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:
 
 ## 人の対応・割り切り(この ISSUE では扱わない)
 
-- AWS Budgets は Terraform 化しない。人がコンソールで作る。
+- AWS Budgets は、既定ではコンソールで作る。Terraform で作りたいときは `budget_notification_email` を渡す(API の初回構築)。
 - tfstate 用バケットはバージョニングで古い版が溜まり続ける。期限切れ(ライフサイクル)の設定は後続。
 - 後続の ISSUE または人の対応: TLS を強制するバケットポリシー、セキュリティヘッダ(レスポンスヘッダポリシー)、IAM の最小権限、`*.tfvars` の `.gitignore`。
 - `.terraform.lock.hcl` をコミットするかどうかは人が決める。
 - 独自ドメインなしの CloudFront(既定の証明書)は、TLS の最低版を指定できない。
+
+## API の初回構築(DynamoDB + Lambda + CloudFront の `/api/*`)
+
+`terraform/modules/database`、`terraform/modules/api` と、`modules/frontend` への `/api/*` の追加。コードは Terraform では上げない(決定 #28): Terraform は「何もしない入れ物」の関数を作り、コードの更新はアプリのデプロイ(`scripts/deploy-api.sh`、別 ISSUE #39)で行う。ここでは構築までを書く。`terraform apply`・`aws` は人が実行する。
+
+### 作るもの(固定費なし)
+
+- DynamoDB 3 テーブル(プロビジョンド)。容量は `packages/api/src/db/config.ts` の `CAPACITY` と同じで、合計は RCU 25 / WCU 23(無料枠は 25 / 25)。sessions は `expires_at` の TTL。scores のランキング GSI(`ranking`)は、射影に `user_id`・`name_key`・`score`・`turns`・`created_at` を含める(`session_id`・`board`・`rank_key` は常に入る)。退会(`DELETE /me`)とランキングの表示名が、この射影に依存する。外さない。
+- Lambda(Arm、Node.js 22、メモリ 512MB、タイムアウト 30 秒、予約同時実行 5)+ 関数URL(`AWS_IAM`)+ 実行ロール(DynamoDB の該当テーブルと GSI への Get/Put/Update/Delete/Query/BatchGet/BatchWrite、署名鍵のパラメータへの `ssm:GetParameter`、ログへの書き込みだけ)+ ログ(保存 7 日)。
+- CloudFront: OAC(`lambda` タイプ)、`/api/rankings`(30 秒キャッシュ)、`/api/*`(`Managed-CachingDisabled`、`Managed-AllViewerExceptHostHeader`、GET/HEAD/OPTIONS/PUT/POST/PATCH/DELETE)。`Cookie` はオリジンへ、`Set-Cookie` はビューアへ通る。
+- 任意: AWS Budgets(`budget_notification_email` を渡したときだけ)。
+
+作らないもの: API Gateway、NAT Gateway、RDS、Secrets Manager、有料 WAF、独自ドメイン、常時起動のサーバー。
+
+### `/api` の接頭辞
+
+アプリのルートは `/sessions`、`/rankings` など接頭辞なし。CloudFront はパスをそのまま渡すので、Lambda の入口(`packages/api/src/lambda.ts`)で先頭の `/api` を外してから処理する(CloudFront Function は使わない。部品が増えず、手元のテストで確かめられるため)。画面からは `/api/sessions` のように呼ぶ。
+
+### OAC と本文のハッシュ(画面側への申し送り)
+
+関数URL を OAC で守ると、`POST`/`PUT` の本文を CloudFront は署名に含められない。AWS のドキュメントでは、これらのメソッドで呼ぶクライアントが、本文の SHA-256(16 進)を `x-amz-content-sha256` ヘッダに付けて CloudFront へ送る必要がある。付けないと、Lambda 側の署名検証で失敗する(403 になることがある)。CloudFront は、ビューア(ブラウザ)が付けたこのヘッダをオリジンへそのまま渡すだけで、自分では計算しない。付けるのは画面側(#40・#41)の責務で、付け忘れると本文つきの POST/PUT/PATCH が 403 になる。
+
+- 画面(`packages/web`、#40・#41)は、本文のある `POST`/`PUT`/`PATCH` で `crypto.subtle.digest("SHA-256", body)` を計算して、このヘッダを付ける。
+- 本文のない `DELETE /me` と `POST /logout` にも、念のため空の本文のハッシュ(`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`)を付ける。
+- 構築後に、本文つきの `POST` で確かめる(下の「確認」)。ヘッダなしで失敗し、付けて通ることを見る。通らない場合は、別の方式(たとえば Lambda 側で `AWS_IAM` を使わず、別の共有の秘密を使う方式)を相談する。
+
+### 人の作業(順番)
+
+1. **請求の見張り(Budgets)を確認する。`apply` より先に、必ず。** コンソールで月額予算とアラート(超えそうならメール)を作る。または手順 2 の `budget_notification_email` を渡して Terraform で作る。何もしないと、Budgets なしで `apply` できてしまう。Budgets は最初の 2 つまで無料。WAF を置かないので、DoS で CloudFront のリクエスト課金を膨らませられる。Budgets が実質の警報になる。
+2. `terraform/envs/prod/terraform.tfvars` を用意する(`terraform.tfvars.example` を写す。gitignore 済み)。`bucket_name`、`aws_region`、`name_blocklist` を入れる。
+   - `name_blocklist`: 表示名に使えない言葉のカンマ区切り。運営なりすましの名前(例: `admin`)も入れる。語はリポジトリに置かない。`TF_VAR_name_blocklist` 環境変数で渡してもよい。空だと何も弾かず、起動時に警告ログが出る。
+   - `budget_notification_email`: 渡すと Budgets を作る。手順 1 でコンソールに作ったなら空のまま。
+3. 予約同時実行を確かめる。Lambda は、アカウントの同時実行の上限から未予約の分(最低 10)を残した範囲でしか予約できない。上限が 10 のアカウントでは 1 つも予約できず、`apply` が失敗する。マネジメントコンソールの Lambda の「ダッシュボード」の「アカウントレベルの同時実行」で上限を見る。
+   - 上限が 15 以上なら、既定の 5 のままでよい(予約は「上限 - 10」まで)。
+   - 上限が小さいなら、Service Quotas で引き上げを申請する。待てないときは `reserved_concurrency = 0` で先に進める。注意: Terraform の変数での 0 は「予約しない(無効化)」で、AWS 上の予約 0(関数の全停止)とは意味が違う。0 を渡しても関数は止まらず、上限を共有して動く。ただし、その間は登録・ログインの連打への歯止め(決定 #27)が効かないので、公開は引き上げ後にする。
+4. 署名鍵を SSM に登録する(`apply` の前後どちらでもよいが、初回のログインまでに)。値は共有しない。ログにも貼らない。
+
+```sh
+aws ssm put-parameter --name /hanare/prod/session-key --type SecureString \
+  --value "$(openssl rand -base64 32)" --region <リージョン>
+```
+
+名前を変えるなら `session_key_param_name` も合わせる。標準パラメータで、暗号化は AWS 管理キー(`aws/ssm`)なので追加の KMS の許可は要らない(自分のキーを使うなら、実行ロールに `kms:Decrypt` を足す)。鍵を差し替えると、発行済みのログインは無効になる(Lambda のキャッシュは 5 分)。
+5. `plan` を確かめる。
+
+```sh
+cd terraform/envs/prod
+terraform init -backend-config="bucket=<tfstate 用バケット名>" -backend-config="region=<リージョン>"
+terraform plan
+```
+
+見るもの:
+
+- API Gateway、NAT Gateway、RDS、Secrets Manager、WAF、Route 53 / ACM(独自ドメイン)が含まれない。
+- DynamoDB の容量: 出力 `dynamodb_total_capacity` が RCU 25 以下、WCU 25 以下(23)。
+- 画面の S3 とバケットポリシーが作り直しにならない(CloudFront の配信は更新のみ)。
+- CloudWatch のロググループの `retention_in_days = 7`。
+- 新しい AWS プロバイダ `hashicorp/archive`(空の関数の zip を作るため)が `init` で入る。
+
+6. `terraform apply`。
+7. 出力 `api_function_name` を控える(`scripts/deploy-api.sh` が使う)。コードを上げるまで、`/api/*` は 503(`not_deployed`)を返す。
+
+### 確認
+
+- 関数URL を直接叩くと 403(AC-4): `curl -i "$(terraform output -raw api_function_url)health"`。
+- CloudFront 経由はキャッシュされない(AC-5): `curl -sI https://<domain_name>/api/health` を 2 回。`x-cache` が `Miss from cloudfront`(または `Error from cloudfront`)。`/api/rankings` は 2 回目が `Hit from cloudfront`(30 秒以内)。
+- ログの保存が 7 日(AC-6)。
+- 本文つきの `POST` が、`x-amz-content-sha256` を付けたときだけ通る(上の「OAC と本文のハッシュ」)。
+- Budgets があること(「人の作業」の手順 1。`apply` の前に済ませている)。
+
+### 割り切り・注意
+
+- scrypt を使う `/login`、`/users` などの CPU 攻撃で、予約同時実行(5)を使い切ると、ゲームの API も止まる。IP ごとの制限は入れない(決定 #27)。アプリ内の同時実行の制限や、`/login` 用の別関数への分離は、必要になったら別 ISSUE で扱う。
+- `POST /sessions` は認証なしで作れる。sessions の書き込み容量(8 WCU)が尽きると、500(安全側に閉じる)になる。正規の遊び始めも巻き込まれるので、Budgets と CloudWatch のログで見る。
+- DynamoDB の SDK は、容量超過のときに自動で再試行する。待ちは Lambda のタイムアウト(30 秒)で打ち切られる。
+- 退会は最悪で約 10 秒強。CloudFront の待ち時間(40 秒)は Lambda のタイムアウトより長くしてある。
+- テーブルは削除保護あり(`table_deletion_protection`)。消すときは先に `false` にして `apply` する。PITR(継続バックアップ)は有料なので付けていない。
+- `.terraform.lock.hcl` は上と同じく、人が扱いを決める。
 
 ## 後続(別の ISSUE)
 

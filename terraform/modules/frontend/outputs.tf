@@ -9,3 +9,7 @@ output "distribution_id" {
 output "domain_name" {
   value = aws_cloudfront_distribution.site.domain_name
 }
+
+output "distribution_arn" {
+  value = aws_cloudfront_distribution.site.arn
+}
