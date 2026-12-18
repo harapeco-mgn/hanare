@@ -1,0 +1,210 @@
+import { GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { isConditionalCheckFailed, type Db } from "./client";
+import { LOGIN_LOCK_SECONDS, LOGIN_MAX_FAILURES, TABLES } from "./config";
+
+// 保存形。ハッシュを含むので、ログイン検証の内部だけで使う(getLoginRecord)。
+export interface UserItem {
+  name_key: string;
+  user_id: string;
+  display_name: string;
+  password_hash: string;
+  recovery_hash: string;
+  failed_count: number;
+  locked_until: number;
+  created_at: string;
+}
+
+// 外へ返してよい形。ハンドラが c.json(user) とそのまま返しても秘密は出ない。
+export interface PublicUser {
+  user_id: string;
+  display_name: string;
+  created_at: string;
+}
+
+function toPublic(u: UserItem): PublicUser {
+  return { user_id: u.user_id, display_name: u.display_name, created_at: u.created_at };
+}
+
+export class NameTakenError extends Error {
+  constructor() {
+    super("name already taken");
+    this.name = "NameTakenError";
+  }
+}
+
+export class InvalidNameError extends Error {
+  constructor() {
+    super("invalid name");
+    this.name = "InvalidNameError";
+  }
+}
+
+// 表示名の長さの上限(コードポイント数)。キーが DynamoDB の 2048 バイトを超えないための歯止めも兼ねる。
+export const NAME_MAX_LENGTH = 50;
+
+// 制御文字(Cc)と書式文字(Cf: ゼロ幅・向き制御など)を除き、前後の空白を落とす。
+function cleanName(s: string): string {
+  return s.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+}
+
+// 重複判定用に、全角半角と大文字小文字をそろえ、見えない文字と前後の空白を除く。
+// 空、または長すぎる名前は InvalidNameError。
+export function toNameKey(displayName: string): string {
+  const key = cleanName(displayName.normalize("NFKC")).toLowerCase();
+  if (key === "" || [...key].length > NAME_MAX_LENGTH) throw new InvalidNameError();
+  return key;
+}
+
+export async function createUser(
+  db: Db,
+  input: {
+    userId: string;
+    displayName: string;
+    passwordHash: string;
+    recoveryHash: string;
+    createdAt: Date;
+  },
+): Promise<PublicUser> {
+  const item: UserItem = {
+    name_key: toNameKey(input.displayName),
+    user_id: input.userId,
+    display_name: cleanName(input.displayName),
+    password_hash: input.passwordHash,
+    recovery_hash: input.recoveryHash,
+    failed_count: 0,
+    locked_until: 0,
+    created_at: input.createdAt.toISOString(),
+  };
+  try {
+    await db.send(
+      new PutCommand({
+        TableName: TABLES.users,
+        Item: item,
+        ConditionExpression: "attribute_not_exists(name_key)",
+      }),
+    );
+  } catch (e) {
+    if (isConditionalCheckFailed(e)) throw new NameTakenError();
+    throw e;
+  }
+  return toPublic(item);
+}
+
+// 公開してよい項目だけを読む(ProjectionExpression と toPublic の二重で絞る)。
+// 不正な名前(空・長すぎ)は「いない」と同じ undefined。
+export async function getUserByName(db: Db, displayName: string): Promise<PublicUser | undefined> {
+  const nameKey = safeNameKey(displayName);
+  if (nameKey === undefined) return undefined;
+  const out = await db.send(
+    new GetCommand({
+      TableName: TABLES.users,
+      Key: { name_key: nameKey },
+      ProjectionExpression: "user_id, display_name, created_at",
+    }),
+  );
+  return out.Item ? toPublic(out.Item as UserItem) : undefined;
+}
+
+// ログイン検証専用。ハッシュを含む保存形をそのまま返すので、レスポンスやログに渡さないこと。
+export async function getLoginRecord(db: Db, displayName: string): Promise<UserItem | undefined> {
+  const nameKey = safeNameKey(displayName);
+  if (nameKey === undefined) return undefined;
+  const out = await db.send(
+    new GetCommand({ TableName: TABLES.users, Key: { name_key: nameKey } }),
+  );
+  return out.Item as UserItem | undefined;
+}
+
+function safeNameKey(displayName: string): string | undefined {
+  try {
+    return toNameKey(displayName);
+  } catch (e) {
+    if (e instanceof InvalidNameError) return undefined;
+    throw e;
+  }
+}
+
+// nowSec は「秒」の epoch。ミリ秒を渡すとロックが事実上解けなくなるので注意。
+export function isLocked(user: Pick<UserItem, "locked_until">, nowSec: number): boolean {
+  return user.locked_until > nowSec;
+}
+
+export type LoginFailureResult =
+  { found: false } | { found: true; failedCount: number; locked: boolean };
+
+// ログイン失敗を 1 つ数える。1 回の呼び出しは、次のどれか 1 つの条件付き更新で終わる(行をまたぐ
+// 二段更新にしないので、間に reset が入っても「count=0 なのに locked_until だけ残る」形にならない)。
+//   1. ロック期限が過ぎている: 数え直して今回を 1 回目にし、期限を 0 に戻す。
+//   2. 未ロックで、今回が上限に届く(または超えている): count を進めると同時にロックの期限を入れる。
+//   3. それ以外: count だけ進める(ロック中なら期限は延ばさない)。
+// 名前がなければ行を作らず { found: false } を返す(例外にしない。呼び出し側は存在を悟らせない応答にすること)。
+// 残る競合: 同時に来た失敗は、それぞれ別々に原子的に数えられる(取りこぼしは無い)。ただし
+// 「ロックを読む → 照合 → 失敗を数える」の順では同時リクエストが 5 回を超えて試せる。
+// 呼び出し側で、照合の前に試行を数えて枠を確保すること(#33, #34)。
+export async function recordLoginFailure(
+  db: Db,
+  nameKey: string,
+  nowSec: number,
+): Promise<LoginFailureResult> {
+  const key = { name_key: nameKey };
+  const attempts: Array<{
+    UpdateExpression: string;
+    ConditionExpression: string;
+    ExpressionAttributeValues: Record<string, number>;
+  }> = [
+    {
+      UpdateExpression: "SET failed_count = :one, locked_until = :zero",
+      ConditionExpression:
+        "attribute_exists(name_key) AND locked_until > :zero AND locked_until <= :now",
+      ExpressionAttributeValues: { ":one": 1, ":zero": 0, ":now": nowSec },
+    },
+    {
+      UpdateExpression: "SET failed_count = failed_count + :one, locked_until = :until",
+      ConditionExpression:
+        "attribute_exists(name_key) AND locked_until = :zero AND failed_count >= :prev",
+      ExpressionAttributeValues: {
+        ":one": 1,
+        ":zero": 0,
+        ":prev": LOGIN_MAX_FAILURES - 1,
+        ":until": nowSec + LOGIN_LOCK_SECONDS,
+      },
+    },
+    {
+      UpdateExpression: "ADD failed_count :one",
+      ConditionExpression: "attribute_exists(name_key)",
+      ExpressionAttributeValues: { ":one": 1 },
+    },
+  ];
+  for (const a of attempts) {
+    try {
+      const out = await db.send(
+        new UpdateCommand({ TableName: TABLES.users, Key: key, ReturnValues: "ALL_NEW", ...a }),
+      );
+      const failedCount = Number(out.Attributes?.["failed_count"] ?? 0);
+      const lockedUntil = Number(out.Attributes?.["locked_until"] ?? 0);
+      return { found: true, failedCount, locked: lockedUntil > nowSec };
+    } catch (e) {
+      if (!isConditionalCheckFailed(e)) throw e;
+    }
+  }
+  return { found: false };
+}
+
+// 成功したら数えと期限を戻す。名前がなければ行を作らず false。
+export async function resetLoginFailures(db: Db, nameKey: string): Promise<boolean> {
+  try {
+    await db.send(
+      new UpdateCommand({
+        TableName: TABLES.users,
+        Key: { name_key: nameKey },
+        UpdateExpression: "SET failed_count = :zero, locked_until = :zero",
+        ConditionExpression: "attribute_exists(name_key)",
+        ExpressionAttributeValues: { ":zero": 0 },
+      }),
+    );
+    return true;
+  } catch (e) {
+    if (isConditionalCheckFailed(e)) return false;
+    throw e;
+  }
+}
