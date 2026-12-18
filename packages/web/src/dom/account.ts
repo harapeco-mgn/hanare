@@ -1,11 +1,13 @@
 import { Account } from "../account";
 import { canClose, trapTarget } from "../accountOverlay";
 import { accountTexts } from "../accountTexts";
+import { policySections, policyTexts } from "../policy";
+import { WithdrawFlow } from "../withdraw";
 
 // アカウント画面の DOM への配線だけ。判断は Account に任せる。
 // 文字は textContent だけで入れる。パスワードと復旧コードは、入力欄と一時の表示にしか置かない
 // (console にも localStorage などにも書かない)。ログイン状態はメモリだけで持つ。
-type View = "login" | "register" | "recover" | "code" | "user";
+type View = "login" | "register" | "recover" | "code" | "user" | "policy" | "withdraw" | "confirm";
 
 function el<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -34,9 +36,25 @@ export function initAccount(
     const value = t[node.dataset["text"] ?? ""];
     if (typeof value === "string") node.textContent = value;
   }
+  const flow = new WithdrawFlow(account);
+  // 方針の本文は、文面の定義から作る(textContent だけで入れる)。
+  const policyBody = el("policy-body");
+  for (const section of policySections()) {
+    const h = document.createElement("h3");
+    h.textContent = section.heading;
+    const ul = document.createElement("ul");
+    for (const item of section.items) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      ul.append(li);
+    }
+    policyBody.append(h, ul);
+  }
   const closeButton = el<HTMLButtonElement>("account-close");
   let opener: HTMLElement | null = null;
   let current: View = "login";
+  // 方針から「戻る」で戻る先。
+  let policyFrom: View = "login";
 
   function say(text: string): void {
     message.textContent = text;
@@ -47,16 +65,17 @@ export function initAccount(
     current = view;
     for (const v of views) v.hidden = v.dataset["view"] !== view;
     const user = account.user;
-    heading.textContent =
-      view === "login"
-        ? accountTexts.loginTitle
-        : view === "register"
-          ? accountTexts.registerTitle
-          : view === "recover"
-            ? accountTexts.recoverTitle
-            : view === "code"
-              ? accountTexts.codeTitle
-              : accountTexts.userTitle(user?.displayName ?? "");
+    const titles: Record<View, string> = {
+      login: accountTexts.loginTitle,
+      register: accountTexts.registerTitle,
+      recover: accountTexts.recoverTitle,
+      code: accountTexts.codeTitle,
+      user: accountTexts.userTitle(user?.displayName ?? ""),
+      policy: policyTexts.title,
+      withdraw: accountTexts.withdrawTitle,
+      confirm: accountTexts.confirmTitle,
+    };
+    heading.textContent = titles[view];
     closeButton.hidden = view === "code";
     const first = overlay.querySelector<HTMLElement>(
       `[data-view="${view}"] input, [data-view="${view}"] button`,
@@ -92,6 +111,7 @@ export function initAccount(
   function close(): void {
     // 入力欄と復旧コードの表示を空にしてから閉じる。
     for (const f of forms) f.reset();
+    flow.reset();
     codeValue.textContent = "";
     say("");
     overlay.hidden = true;
@@ -178,6 +198,41 @@ export function initAccount(
     close();
   });
 
+  el<HTMLFormElement>("view-withdraw").addEventListener("submit", (e) => {
+    e.preventDefault();
+    // 確認に進むだけ。ここでは通信しない。
+    const r = flow.toConfirm(input("withdraw-password"));
+    if (!r.ok) return say(r.message);
+    show("confirm");
+  });
+
+  el<HTMLFormElement>("view-confirm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
+    const r = await submit(form, () => flow.submit(input("withdraw-password")));
+    if (r.ok) {
+      syncOpeners();
+      close();
+      return;
+    }
+    if (r.next === "login") {
+      syncOpeners();
+      show("login");
+    } else {
+      show(r.next === "input" ? "withdraw" : "confirm");
+    }
+    say(r.message);
+  });
+  el("withdraw-cancel").addEventListener("click", () => {
+    flow.reset();
+    show("user");
+  });
+  el("confirm-cancel").addEventListener("click", () => {
+    flow.back();
+    show("withdraw");
+  });
+  el("policy-back").addEventListener("click", () => show(policyFrom));
+
   el("code-copy").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(codeValue.textContent ?? "");
@@ -192,7 +247,12 @@ export function initAccount(
     else show("login");
   });
   for (const b of overlay.querySelectorAll<HTMLElement>("[data-go]")) {
-    b.addEventListener("click", () => show(b.dataset["go"] as View));
+    b.addEventListener("click", () => {
+      const go = b.dataset["go"] as View;
+      if (go === "policy") policyFrom = current;
+      if (go === "withdraw" && !flow.start()) return;
+      show(go);
+    });
   }
   closeButton.addEventListener("click", requestClose);
   // 覆いの外にフォーカスが出ても効くよう、キーは document で受ける。

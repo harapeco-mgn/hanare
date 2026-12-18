@@ -48,17 +48,45 @@ export const accountTexts = {
   wrongRecover:
     "名前か復旧コードが違います。続けて間違えたときは、しばらくしてからやり直してください",
   busy: "少し待ってからもう一度お試しください",
+  policyLink: "プライバシーポリシー",
+  policyBack: "戻る",
+  toWithdraw: "退会する",
+  withdrawTitle: "退会",
+  withdrawNote:
+    "退会すると、この名前でのログインと、ランキングに載せた記録がなくなります。ほぼ即時に消えますが、戻せません。",
+  withdrawPasswordNote: "続けるには、パスワードをもう一度入れてください。",
+  withdrawNext: "次へ",
+  withdrawCancel: "やめる",
+  confirmTitle: "退会の確認",
+  confirmNote: "退会すると、元には戻せません。このまま退会しますか。",
+  withdrawSubmit: "退会する",
+  wrongWithdraw:
+    "パスワードを確かめて、もう一度お試しください。続けて間違えたときは、しばらくしてからやり直してください",
+  withdrawLoggedOut: "ログインが切れています。ログインし直してください",
+  withdrawDone: "退会しました",
   network: "つながりませんでした。通信を確かめて、もう一度お試しください",
   server: "うまくいきませんでした。少し待ってからもう一度お試しください",
 };
 
-export type FailureContext = "login" | "register" | "recover" | "logout";
+export type FailureContext = "login" | "register" | "recover" | "logout" | "withdraw";
+
+/**
+ * 退会の途中で止まったとき。同じ操作をもう一度送れば続きから終わることを伝える(自動では再送しない)。
+ * `Retry-After` が分かれば、その秒数も添える。
+ */
+export function withdrawBusyMessage(retryAfterSec: number | null): string {
+  const wait = retryAfterSec === null ? "少し" : `${Math.max(1, retryAfterSec)}秒ほど`;
+  return `まだ消している途中です。${wait}待ってから、もう一度「退会する」を押してください。同じ操作で続きから終わります`;
+}
 
 /** 失敗を画面の文言にする。401 は名前の有無やロックを判別させない 1 種類だけ。 */
 export function failureMessage(f: Failure, context: FailureContext): string {
   const t = accountTexts;
   switch (f.kind) {
     case "invalid_credentials":
+      if (context === "withdraw") {
+        return f.code === "unauthorized" ? t.withdrawLoggedOut : t.wrongWithdraw;
+      }
       return context === "recover" ? t.wrongRecover : t.wrongLogin;
     case "conflict":
       return t.nameTaken;
@@ -68,7 +96,7 @@ export function failureMessage(f: Failure, context: FailureContext): string {
       if (f.code === "invalid_password") return t.invalidPassword;
       return t.invalidInput;
     case "busy":
-      return t.busy;
+      return context === "withdraw" ? withdrawBusyMessage(f.retryAfterSec) : t.busy;
     case "network":
       return t.network;
     case "server":
@@ -82,5 +110,6 @@ export function allAccountTexts(): string[] {
   for (const value of Object.values(accountTexts)) {
     out.push(typeof value === "string" ? value : value("たろう"));
   }
+  out.push(withdrawBusyMessage(null), withdrawBusyMessage(5));
   return out;
 }
