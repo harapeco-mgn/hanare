@@ -13,8 +13,12 @@
 #   戻すときは前の成果物でこのスクリプトを再実行する(docs/deploy.md)。
 # 環境変数(NAME_BLOCKLIST、SESSION_KEY_PARAM など)は Terraform の管轄。ここでは読まず、書かず、表示もしない
 #   (update-function-code の応答には環境変数が含まれるので、--query で必要な項目だけ取る)。
+# 同じ成果物かどうかは lambda.mjs 自体の SHA-256 とコミットで見る。Lambda の CodeSha256 は zip 全体のハッシュで、
+#   zip にファイル更新時刻が入るため、内容が同じでも build し直すと変わる(比較には使わない)。
 # 破壊的な操作(関数の削除、設定の更新)は含めない。
 set -eu
+LC_ALL=C
+export LC_ALL
 
 MAX_ZIP_BYTES=52428800  # Lambda の zip 直接アップロードの上限(50MB)
 WARN_ZIP_BYTES=41943040 # 40MB を超えたら警告
@@ -83,17 +87,42 @@ if [ "$dry_run" -eq 0 ]; then
     echo "zip コマンドがありません。インストールしてください(aws は呼んでいません)" >&2
     exit 1
   fi
-  tmp="$(mktemp -d)"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/hanare-api-deploy.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 130' INT TERM HUP
 else
   tmp=/tmp/hanare-api-deploy.XXXXXX
 fi
 zipfile="$tmp/function.zip"
 
+# build が失敗・未生成のときに、前回の成果物を上げてしまわないよう、成果物 1 ファイルだけ先に消す
+if [ "$dry_run" -eq 0 ]; then
+  rm -f "$ARTIFACT"
+fi
 run pnpm --filter @hanare/api build
 if [ "$dry_run" -eq 0 ] && [ ! -s "$ARTIFACT" ]; then
   echo "$ARTIFACT がありません。ビルドを確かめてください(aws は呼んでいません)" >&2
   exit 1
+fi
+
+if [ "$dry_run" -eq 0 ]; then
+  # 成果物そのもののハッシュ(16 進)。道具が無ければ表示を省くだけ
+  artifact_sha=""
+  if command -v shasum >/dev/null 2>&1; then
+    artifact_sha="$(shasum -a 256 "$ARTIFACT" 2>/dev/null | cut -d ' ' -f 1)" || artifact_sha=""
+  elif command -v sha256sum >/dev/null 2>&1; then
+    artifact_sha="$(sha256sum "$ARTIFACT" 2>/dev/null | cut -d ' ' -f 1)" || artifact_sha=""
+  fi
+  commit="$(git rev-parse --short HEAD 2>/dev/null)" || commit=""
+  if [ -z "$commit" ]; then
+    commit="不明"
+  elif [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    commit="$commit-dirty"
+  fi
+  if [ -n "$artifact_sha" ]; then
+    echo "lambda.mjs の SHA-256(16進): $artifact_sha"
+  fi
+  echo "デプロイするコミット: $commit"
 fi
 
 run zip -q -j "$zipfile" "$ARTIFACT"
@@ -134,7 +163,7 @@ echo "最終更新: $modified"
 echo "ハンドラ: $handler"
 echo "ランタイム: $runtime"
 echo "更新の状態: $status"
-echo "コードの SHA-256(base64): $sha"
+echo "CodeSha256(zip 全体。比較には使わない): $sha"
 if [ "$handler" != "$EXPECTED_HANDLER" ]; then
   echo "ハンドラが $EXPECTED_HANDLER ではありません。Terraform の設定を確かめてください" >&2
   exit 1
