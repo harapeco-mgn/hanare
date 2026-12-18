@@ -17,6 +17,7 @@ import { RankedSource, submitNote, type SubmitOutcome } from "../ranked";
 import { initAccount } from "./account";
 import { createBgm } from "./audio";
 import { canvasPainter } from "./canvasPainter";
+import { wallClockMs } from "./clock";
 import { browserFetch } from "./http";
 import { browserStorage } from "./storage";
 
@@ -75,7 +76,7 @@ const account = new Account(client);
 const ranked = new RankedSource(
   client,
   () => account.user?.userId ?? null,
-  () => Date.now(),
+  wallClockMs,
   randomSeed,
 );
 const game = new Game(

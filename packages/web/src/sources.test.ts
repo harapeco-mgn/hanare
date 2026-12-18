@@ -23,10 +23,13 @@ describe("ソースの走査", () => {
     expect(users).toEqual(["./seed.ts"]);
   });
 
-  it("時刻を直接読まない(時計は外から数字で渡す)", () => {
+  it("時刻を直接読まない(時計は外から数字で渡す。壁時計は dom/clock.ts だけ)", () => {
+    const readers = sources
+      .filter(([, text]) => /Date\s*\.\s*now/.test(withoutComments(text)))
+      .map(([path]) => path);
+    expect(readers).toEqual(["./dom/clock.ts"]);
     for (const [path, text] of sources) {
       const code = withoutComments(text);
-      expect(code, path).not.toMatch(/Date\s*\.\s*now/);
       expect(code, path).not.toMatch(/performance\s*\.\s*now/);
       expect(code, path).not.toMatch(/new\s+Date\s*\(/);
     }
