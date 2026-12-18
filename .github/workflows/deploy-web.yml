@@ -1,0 +1,57 @@
+name: deploy-web
+
+# main への反映後に、画面を S3 へ上げて CloudFront のキャッシュを消す(scripts/deploy-web.sh)。
+# AWS の鍵は置かず、OIDC で「画面用バケットと配信 1 つ」だけのロールを引き受ける。
+# Environment `production`(main のみ・必須レビュワー)の承認を経て動く。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/web/**"
+      - "packages/rules/**"
+      - "scripts/deploy-web.sh"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# 同じバケットに同時に書かない(--delete があるため、順番を守る)
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # 手動実行でも main 以外からは動かさない(Environment 側の「main のみ」と二重にする)。
+    # ロールの変数が未登録の間は動かさない(初回設定の前)
+    if: github.ref == 'refs/heads/main' && vars.AWS_ROLE_DEPLOY_WEB_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      # 依存のインストール(スクリプトの実行を伴う)は、AWS の権限を取る前に済ませる
+      - run: pnpm install --frozen-lockfile
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_DEPLOY_WEB_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: hanare-deploy-web
+          role-duration-seconds: 3600
+      - name: 画面のデプロイ
+        env:
+          BUCKET: ${{ vars.WEB_BUCKET }}
+          DIST_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: scripts/deploy-web.sh

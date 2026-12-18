@@ -28,3 +28,16 @@ output "dynamodb_total_capacity" {
   description = "合計が RCU 25 / WCU 25 以下であること(plan で確認)"
   value       = module.database.total_capacity
 }
+
+# 次の 3 つは GitHub のリポジトリ変数(vars)に登録する(docs/deploy.md「自動デプロイの初回設定」)
+output "ci_plan_role_arn" {
+  value = module.ci.plan_role_arn
+}
+
+output "ci_deploy_api_role_arn" {
+  value = module.ci.deploy_api_role_arn
+}
+
+output "ci_deploy_web_role_arn" {
+  value = module.ci.deploy_web_role_arn
+}

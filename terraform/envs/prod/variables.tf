@@ -53,3 +53,26 @@ variable "budget_limit_usd" {
   type    = number
   default = 5
 }
+
+# --- 自動デプロイ(GitHub Actions + OIDC。ISSUE #52) ---
+variable "github_repository" {
+  type        = string
+  description = "信頼する GitHub リポジトリ(owner/repo)。terraform.tfvars で渡す"
+}
+
+variable "deploy_environment" {
+  type        = string
+  default     = "production"
+  description = "デプロイ用ロールを引き受けられる GitHub の Environment 名"
+}
+
+variable "tfstate_bucket_name" {
+  type        = string
+  description = "tfstate 用バケット名(init の -backend-config bucket= と同じ値)。plan ロールが state を読む"
+}
+
+variable "existing_oidc_provider_arn" {
+  type        = string
+  default     = ""
+  description = "アカウントに GitHub の OIDC プロバイダーが既にあるときの ARN。空なら作る"
+}

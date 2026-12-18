@@ -19,3 +19,8 @@ output "function_url" {
 output "log_group_name" {
   value = aws_cloudwatch_log_group.api.name
 }
+
+output "exec_role_arn" {
+  description = "Lambda の実行ロール。CI の plan ロールが読む(読み取りのみ)"
+  value       = aws_iam_role.api.arn
+}

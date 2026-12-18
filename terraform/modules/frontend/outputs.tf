@@ -13,3 +13,8 @@ output "domain_name" {
 output "distribution_arn" {
   value = aws_cloudfront_distribution.site.arn
 }
+
+output "bucket_arn" {
+  description = "画面用バケットの ARN。CI のデプロイ・plan のロールが使う"
+  value       = aws_s3_bucket.site.arn
+}

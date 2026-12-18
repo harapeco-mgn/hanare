@@ -1,0 +1,181 @@
+name: terraform-plan
+
+# PR で terraform fmt / validate と plan を行い、差分を PR のコメント(1 件を更新)に書く。
+# apply はしない(人が手元で行う。docs/deploy.md)。AWS の鍵は置かず、OIDC で読み取り専用のロールを引き受ける。
+#
+# 安全の要点:
+#   - pull_request_target は使わない。フォークの PR のコードを、秘密や AWS の権限つきで動かさないため。
+#   - plan / comment は同じリポジトリの PR だけ(フォークでは動かない)。fmt / validate は鍵なしなのでフォークでも動く。
+#   - AWS に触れるジョブ(plan)は PR にコメントしない。コメントするジョブ(comment)は AWS に触れない。
+#   - plan の出力は -no-color で長さを制限し、ブロック語が含まれていたら載せない。
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform-plan.yml"
+
+permissions: {}
+
+concurrency:
+  group: terraform-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: fmt と validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "~> 1.14.0"
+          terraform_wrapper: false
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff terraform
+      - name: terraform validate(envs/prod とモジュール)
+        run: |
+          set -euo pipefail
+          for dir in terraform/envs/prod terraform/modules/*/; do
+            echo "== $dir"
+            terraform -chdir="$dir" init -backend=false -input=false -no-color
+            terraform -chdir="$dir" validate -no-color
+          done
+
+  plan:
+    name: terraform plan
+    needs: checks
+    # フォークの PR では動かさない(state を読むため)。ロールの変数が未登録の間は動かさない(初回設定の前)
+    if: github.event.pull_request.head.repo.full_name == github.repository && vars.AWS_ROLE_PLAN_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      comment_b64: ${{ steps.prepare.outputs.comment_b64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "~> 1.14.0"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_PLAN_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: hanare-plan
+          role-duration-seconds: 3600
+      - name: terraform init
+        working-directory: terraform/envs/prod
+        env:
+          TFSTATE_BUCKET: ${{ vars.TFSTATE_BUCKET }}
+          AWS_REGION_FOR_STATE: ${{ vars.AWS_REGION }}
+        run: |
+          terraform init -input=false -no-color \
+            -backend-config="bucket=${TFSTATE_BUCKET}" \
+            -backend-config="region=${AWS_REGION_FOR_STATE}"
+      # ロックは取らない(-lock=false)。ロールに書き込み権限を持たせないため。plan は何も変更しない。
+      - name: terraform plan
+        id: plan
+        working-directory: terraform/envs/prod
+        env:
+          TF_VAR_github_repository: ${{ github.repository }}
+          TF_VAR_tfstate_bucket_name: ${{ vars.TFSTATE_BUCKET }}
+          TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+          TF_VAR_bucket_name: ${{ vars.WEB_BUCKET }}
+          TF_VAR_name_blocklist: ${{ secrets.NAME_BLOCKLIST }}
+          TF_VAR_budget_notification_email: ${{ secrets.BUDGET_NOTIFICATION_EMAIL }}
+        run: |
+          set +e
+          terraform plan -input=false -no-color -lock=false -detailed-exitcode > "$RUNNER_TEMP/plan.txt" 2>&1
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+      - name: コメントを用意する(長さの制限と、ブロック語の検査)
+        id: prepare
+        env:
+          PLAN_EXIT_CODE: ${{ steps.plan.outputs.exit_code }}
+          NAME_BLOCKLIST: ${{ secrets.NAME_BLOCKLIST }}
+          BUDGET_NOTIFICATION_EMAIL: ${{ secrets.BUDGET_NOTIFICATION_EMAIL }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          plan="$RUNNER_TEMP/plan.txt"
+          words="$RUNNER_TEMP/words.txt"
+          body="$RUNNER_TEMP/body.md"
+
+          # 載せてはいけない語: ブロック語(カンマ区切り)と、通知先のメールアドレス
+          { printf '%s' "${NAME_BLOCKLIST:-}" | tr ',' '\n'; printf '%s\n' "${BUDGET_NOTIFICATION_EMAIL:-}"; } \
+            | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' > "$words" || true
+
+          case "$PLAN_EXIT_CODE" in
+            0) status="差分なし" ;;
+            2) status="差分あり" ;;
+            *) status="plan が失敗しました" ;;
+          esac
+
+          {
+            echo "<!-- hanare-terraform-plan -->"
+            echo "### terraform plan: ${status}"
+            echo
+            echo "コミット: \`${HEAD_SHA:0:7}\`(読み取り専用。apply は人が手元で行います)"
+            echo
+          } > "$body"
+
+          if [ -s "$words" ] && grep -qiFf "$words" "$plan"; then
+            echo "plan の出力に、載せてはいけない語が含まれていたため、表示しません。plan の出力はワークフローのログにも出していません。手元で plan を実行して確認してください。" >> "$body"
+            # 出力ファイルは破棄する(ログには元から出していない)
+            : > "$plan"
+          else
+            {
+              echo "<details><summary>plan の出力(最大 40000 バイト)</summary>"
+              echo
+              echo '`````text'
+              head -c 40000 "$plan"
+              echo
+              echo '`````'
+              echo "</details>"
+            } >> "$body"
+          fi
+
+          echo "comment_b64=$(base64 -w0 "$body")" >> "$GITHUB_OUTPUT"
+      - name: plan が失敗していたらジョブも失敗にする
+        if: steps.plan.outputs.exit_code != '0' && steps.plan.outputs.exit_code != '2'
+        run: |
+          echo "terraform plan が失敗しました。結果は PR のコメントを見てください。" >&2
+          exit 1
+
+  comment:
+    name: PR にコメント
+    needs: plan
+    if: always() && needs.plan.outputs.comment_b64 != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      COMMENT_B64: ${{ needs.plan.outputs.comment_b64 }}
+    steps:
+      - name: コメントを 1 件に保って更新
+        run: |
+          set -euo pipefail
+          body="$RUNNER_TEMP/body.md"
+          printf '%s' "$COMMENT_B64" | base64 -d > "$body"
+          id="$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- hanare-terraform-plan -->"))) | .id' \
+            | tail -n 1)"
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/${REPO}/issues/comments/${id}" -F "body=@${body}" > /dev/null
+          else
+            gh api --method POST "repos/${REPO}/issues/${PR}/comments" -F "body=@${body}" > /dev/null
+          fi
