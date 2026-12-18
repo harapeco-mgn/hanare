@@ -1,5 +1,11 @@
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  BatchGetCommand,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 import type { Db } from "./client";
 import { RANKING_INDEX, TABLES } from "./config";
 
@@ -232,6 +238,29 @@ export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> 
       return {
         Item: found ? project(found, ProjectionExpression, ExpressionAttributeNames) : undefined,
       };
+    }
+    if (command instanceof BatchGetCommand) {
+      // 本物の制約を再現する: 1 回 100 キーまで、同じキーの重複は不可。未処理は返さない。
+      const responses: Record<string, Item[]> = {};
+      let total = 0;
+      for (const [name, req] of Object.entries(command.input.RequestItems!)) {
+        validateExpressions(req as ExprInput);
+        const keyName = KEYS[name]!;
+        const seen = new Set<string>();
+        const items: Item[] = [];
+        for (const key of req.Keys!) {
+          const id = String(key[keyName]);
+          if (seen.has(id)) throw new Error("duplicate keys in batch get");
+          seen.add(id);
+          total++;
+          const found = table(name).get(id);
+          if (found)
+            items.push(project(found, req.ProjectionExpression, req.ExpressionAttributeNames));
+        }
+        responses[name] = items;
+      }
+      if (total > 100) throw new Error("too many keys in batch get");
+      return { Responses: responses, UnprocessedKeys: {} };
     }
     if (command instanceof UpdateCommand) {
       const i = command.input;

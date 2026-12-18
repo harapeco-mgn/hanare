@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { createDb, isConditionalCheckFailed } from "./client";
 import { CAPACITY, FREE_TIER_CAPACITY, totalCapacity } from "./config";
 import { createMemoryDb } from "./memory";
@@ -12,6 +12,7 @@ import {
   NameTakenError,
   claimLoginAttempt,
   createUser,
+  getListedUsers,
   getLoginRecord,
   getUserByName,
   isLocked,
@@ -110,6 +111,7 @@ describe("rank_key", () => {
 const rankBase = {
   board: boardName("score_attack", 1),
   userId: "u1",
+  nameKey: "k1",
   turns: 1,
   log: [],
 };
@@ -118,6 +120,7 @@ describe("scores", () => {
   const base = {
     board: boardName("score_attack", 1),
     userId: "u1",
+    nameKey: "k1",
     turns: 51,
     log: [3, 0, 6, 8, "w", 1],
   };
@@ -166,7 +169,13 @@ describe("scores", () => {
     await putScore(db, { ...base, sessionId: "a", score: 1, createdAt: new Date(1) });
     const [row] = await listRanking(db, base.board, 5);
     expect(row).not.toHaveProperty("log");
-    expect(row).toMatchObject({ session_id: "a", user_id: "u1", score: 1, turns: 51 });
+    expect(row).toMatchObject({
+      session_id: "a",
+      user_id: "u1",
+      name_key: "k1",
+      score: 1,
+      turns: 51,
+    });
   });
 
   it("limit は上限で丸める。数でない値は拒否", async () => {
@@ -547,5 +556,74 @@ describe("updatePasswordHash", () => {
   it("条件の失敗以外のエラーはそのまま投げる", async () => {
     const broken = { send: async () => Promise.reject(new Error("boom")) };
     await expect(updatePasswordHash(broken, "x", "a", "b")).rejects.toThrow("boom");
+  });
+});
+
+const TABLES_USERS = "hanare-users";
+
+describe("getListedUsers(BatchGet)", () => {
+  const mk = (db: ReturnType<typeof createMemoryDb>, name: string, id: string) =>
+    createUser(db, {
+      userId: id,
+      displayName: name,
+      passwordHash: "PH",
+      recoveryHash: "RH",
+      createdAt: new Date(0),
+    });
+
+  it("name_key ごとに user_id と表示名だけを返し、無いキーは含めず、重複は 1 回にまとめる", async () => {
+    const db = createMemoryDb();
+    await mk(db, "Hanako", "U1");
+    await mk(db, "Taro", "U2");
+    const got = await getListedUsers(db, ["hanako", "taro", "hanako", "nobody"]);
+    expect([...got.keys()].sort()).toEqual(["hanako", "taro"]);
+    expect(got.get("hanako")).toEqual({ user_id: "U1", display_name: "Hanako" });
+    expect(await getListedUsers(db, [])).toEqual(new Map());
+  });
+
+  it("読む属性を絞る(ハッシュは読まない)", async () => {
+    const sent: BatchGetCommand[] = [];
+    const db = createMemoryDb();
+    const spy = {
+      send: async (c: unknown) => {
+        sent.push(c as BatchGetCommand);
+        return db.send(c as never);
+      },
+    };
+    await getListedUsers(spy as never, ["a"]);
+    const req = sent[0]!.input.RequestItems![TABLES_USERS]!;
+    expect(req.ProjectionExpression).toBe("name_key, user_id, display_name");
+  });
+
+  it("100 件を超える指定と、未処理キーが残った応答は例外", async () => {
+    const db = createMemoryDb();
+    await expect(
+      getListedUsers(
+        db,
+        Array.from({ length: 101 }, (_, i) => `k${i}`),
+      ),
+    ).rejects.toThrow(RangeError);
+    const leftover = {
+      send: async () => ({ Responses: {}, UnprocessedKeys: { "hanare-users": { Keys: [] } } }),
+    };
+    await expect(getListedUsers(leftover as never, ["a"])).rejects.toThrow("unprocessed");
+  });
+
+  it("偽物は本物と同じく、重複キー・100 件超・予約語の直書きを拒否する", async () => {
+    const db = createMemoryDb();
+    const send = (keys: string[], proj?: string) =>
+      db.send(
+        new BatchGetCommand({
+          RequestItems: {
+            [TABLES_USERS]: {
+              Keys: keys.map((name_key) => ({ name_key })),
+              ...(proj ? { ProjectionExpression: proj } : {}),
+            },
+          },
+        }),
+      );
+    await expect(send(["a", "a"])).rejects.toThrow("duplicate");
+    await expect(send(Array.from({ length: 101 }, (_, i) => `k${i}`))).rejects.toThrow("too many");
+    await expect(send(["a"], "name")).rejects.toThrow("reserved");
   });
 });

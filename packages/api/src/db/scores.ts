@@ -8,6 +8,9 @@ export interface ScoreItem {
   board: string;
   rank_key: string;
   user_id: string;
+  // 提出した人の users の主キー。ランキングが表示名を引くために刻む。
+  // 無い行(この項目を足す前に作られたもの)は、ランキングから除外される。
+  name_key?: string;
   score: number;
   turns: number;
   log: unknown[];
@@ -26,6 +29,7 @@ export async function putScore(
     sessionId: string;
     board: string;
     userId: string;
+    nameKey: string;
     score: number;
     turns: number;
     log: unknown[];
@@ -37,6 +41,7 @@ export async function putScore(
     board: input.board,
     rank_key: makeRankKey(input.score, input.createdAt.getTime()),
     user_id: input.userId,
+    name_key: input.nameKey,
     score: input.score,
     turns: input.turns,
     log: input.log,
@@ -77,7 +82,8 @@ export async function listRanking(db: Db, board: string, limit: number): Promise
       TableName: TABLES.scores,
       IndexName: RANKING_INDEX,
       KeyConditionExpression: "board = :board",
-      ProjectionExpression: "session_id, board, rank_key, user_id, score, turns, created_at",
+      ProjectionExpression:
+        "session_id, board, rank_key, user_id, name_key, score, turns, created_at",
       ExpressionAttributeValues: { ":board": board },
       ScanIndexForward: false,
       Limit: n,
