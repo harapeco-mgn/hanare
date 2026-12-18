@@ -49,31 +49,45 @@ describe("sessions", () => {
   it("playing から submitted への更新は 1 回だけ通る(二重送信の拒否)", async () => {
     const db = createMemoryDb();
     await createSession(db, { sessionId: "s1", seed: 1, ruleVersion: 1, nowSec: 0 });
-    await markSubmitted(db, "s1", 10);
+    await markSubmitted(db, "s1", 10, "u1");
     expect((await getSession(db, "s1"))?.status).toBe("submitted");
-    await expect(markSubmitted(db, "s1", 11)).rejects.toBeInstanceOf(SessionNotPlayableError);
+    await expect(markSubmitted(db, "s1", 11, "u2")).rejects.toBeInstanceOf(SessionNotPlayableError);
+  });
+
+  it("提出した user_id が同じ更新で刻まれ、後から別の人が上書きできない", async () => {
+    const db = createMemoryDb();
+    await createSession(db, { sessionId: "s1", seed: 1, ruleVersion: 1, nowSec: 0 });
+    expect((await getSession(db, "s1"))?.user_id).toBeUndefined();
+    await markSubmitted(db, "s1", 10, "u1");
+    expect((await getSession(db, "s1"))?.user_id).toBe("u1");
+    await expect(markSubmitted(db, "s1", 11, "u2")).rejects.toBeInstanceOf(SessionNotPlayableError);
+    expect((await getSession(db, "s1"))?.user_id).toBe("u1");
   });
 
   it("同時に 2 回送っても片方だけ通る", async () => {
     const db = createMemoryDb();
     await createSession(db, { sessionId: "s1", seed: 1, ruleVersion: 1, nowSec: 0 });
     const results = await Promise.allSettled([
-      markSubmitted(db, "s1", 1),
-      markSubmitted(db, "s1", 1),
+      markSubmitted(db, "s1", 1, "u1"),
+      markSubmitted(db, "s1", 1, "u1"),
     ]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   });
 
   it("存在しない・期限切れのセッションは送れない", async () => {
     const db = createMemoryDb();
-    await expect(markSubmitted(db, "none", 1)).rejects.toBeInstanceOf(SessionNotPlayableError);
+    await expect(markSubmitted(db, "none", 1, "u1")).rejects.toBeInstanceOf(
+      SessionNotPlayableError,
+    );
     await createSession(db, { sessionId: "s1", seed: 1, ruleVersion: 1, nowSec: 0 });
-    await expect(markSubmitted(db, "s1", 86400)).rejects.toBeInstanceOf(SessionNotPlayableError);
+    await expect(markSubmitted(db, "s1", 86400, "u1")).rejects.toBeInstanceOf(
+      SessionNotPlayableError,
+    );
   });
 
   it("条件の失敗以外のエラーはそのまま投げる", async () => {
     const broken = { send: async () => Promise.reject(new Error("boom")) };
-    await expect(markSubmitted(broken, "s1", 1)).rejects.toThrow("boom");
+    await expect(markSubmitted(broken, "s1", 1, "u1")).rejects.toThrow("boom");
   });
 });
 

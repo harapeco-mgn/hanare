@@ -9,6 +9,8 @@ export interface SessionItem {
   rule_version: number;
   status: "playing" | "submitted";
   expires_at: number;
+  // 提出した人。markSubmitted が条件付きで刻む(遊び始めは未ログインなので作成時は無い)。
+  user_id?: string;
 }
 
 export class SessionNotPlayableError extends Error {
@@ -49,21 +51,29 @@ export async function getSession(db: Db, sessionId: string): Promise<SessionItem
 }
 
 // playing → submitted。条件付き書き込みなので、同時に 2 回送られても 1 回しか通らない。
+// 同じ書き込みで、提出した認証済みの userId を刻む(status の確認と同じ 1 回の更新なので、
+// 「先に別の人が使い切った」状態は status が submitted になっていて必ず弾かれる)。
 // TTL の削除は遅れることがあるので、期限切れも自分で弾く。
 // nowSec は「秒」の epoch(ミリ秒を渡すと期限が事実上無期限になる)。
-export async function markSubmitted(db: Db, sessionId: string, nowSec: number): Promise<void> {
+export async function markSubmitted(
+  db: Db,
+  sessionId: string,
+  nowSec: number,
+  userId: string,
+): Promise<void> {
   try {
     await db.send(
       new UpdateCommand({
         TableName: TABLES.sessions,
         Key: { session_id: sessionId },
-        UpdateExpression: "SET #status = :submitted",
+        UpdateExpression: "SET #status = :submitted, user_id = :uid",
         ConditionExpression: "#status = :playing AND expires_at > :now",
         ExpressionAttributeNames: { "#status": "status" },
         ExpressionAttributeValues: {
           ":submitted": "submitted",
           ":playing": "playing",
           ":now": nowSec,
+          ":uid": userId,
         },
       }),
     );

@@ -1,0 +1,376 @@
+import { RULE_VERSION, createInitialState, step, verifyRecord, type Op } from "@hanare/rules";
+import { describe, expect, it } from "vitest";
+import { createApp } from "../app";
+import { TABLES } from "../db/config";
+import { createMemoryDb } from "../db/memory";
+import { getScore, boardName } from "../db/scores";
+import { createSession, getSession } from "../db/sessions";
+import { RECORD_MAX_LENGTH, RESULT_MAX_BODY_BYTES, replayRecord } from "./result";
+
+const T0 = 1_800_000_000_000;
+const PW = "hunter2-hunter2";
+const KEY = new Uint8Array(32).fill(5);
+const SEED = 2894012345;
+
+// 空いている最初の区画へ案内し続け、n 手のあと時間切れ "t" で終える記録(ルールを通るもの)。
+function makeRecord(seed: number, n: number): Op[] {
+  let state = createInitialState(seed);
+  const ops: Op[] = [];
+  while (ops.length < n && state.ended === null) {
+    let moved = false;
+    for (let slot = 0; slot < 9; slot++) {
+      const r = step(state, slot);
+      if (r.valid) {
+        state = r.state;
+        ops.push(slot);
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) break;
+  }
+  if (state.ended === null) ops.push("t");
+  return ops;
+}
+
+function setup() {
+  const db = createMemoryDb();
+  const lines: string[] = [];
+  const clock = { ms: T0 };
+  let n = 0;
+  const app = createApp({
+    db,
+    nowMs: () => clock.ms,
+    newUserId: () => `U${++n}`,
+    newRecoveryCode: () => "ABCD-EFGH-JKMN-PQRS-TVWX",
+    scryptParams: { N: 16, r: 8, p: 1 },
+    nameBlocklist: [],
+    getSigningKey: async () => KEY,
+    log: (l) => lines.push(l),
+  });
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+  const loginAs = async (name: string): Promise<string> => {
+    await post("/users", { name, password: PW });
+    const res = await post("/login", { name, password: PW });
+    return (res.headers.get("set-cookie") ?? "").split(";")[0]!;
+  };
+  const newSession = async (id: string, seed = SEED) => {
+    await createSession(db, {
+      sessionId: id,
+      seed,
+      ruleVersion: RULE_VERSION,
+      nowSec: Math.floor(T0 / 1000),
+    });
+  };
+  const submit = (id: string, cookie: string | undefined, body: unknown) =>
+    post(`/sessions/${id}/result`, body, cookie ? { cookie } : {});
+  const scoreCount = () => db.tables.get(TABLES.scores)?.size ?? 0;
+  return { app, db, lines, clock, post, loginAs, newSession, submit, scoreCount };
+}
+
+const RECORD = makeRecord(SEED, 6);
+
+describe("POST /sessions/:id/result", () => {
+  it("fixture は本当に終わりに達する記録", () => {
+    expect(verifyRecord(SEED, RECORD).ok).toBe(true);
+  });
+
+  it("AC-1: 保存する点数と turns は再生結果と一致し、偽の点数は無視される", async () => {
+    const { db, loginAs, newSession, submit } = setup();
+    const cookie = await loginAs("Hanako");
+    await newSession("S1");
+    const v = verifyRecord(SEED, RECORD);
+    if (!v.ok) throw new Error("fixture");
+    const res = await submit("S1", cookie, {
+      record: RECORD,
+      score: 99999,
+      turns: 1,
+      rule_version: 999,
+      user_id: "U9",
+      board: "x",
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ score: v.score, turns: v.turns });
+    const saved = await getScore(db, "S1");
+    expect(saved).toMatchObject({
+      session_id: "S1",
+      score: v.score,
+      turns: v.turns,
+      user_id: "U1",
+      log: RECORD,
+    });
+    expect(saved?.created_at).toBe(new Date(T0).toISOString());
+    expect((await getSession(db, "S1"))?.status).toBe("submitted");
+    expect((await getSession(db, "S1"))?.user_id).toBe("U1");
+  });
+
+  it("再生結果の点数を固定値でも確かめる(種と記録を固定)", () => {
+    // [0,...] の記録は rules の再生で決まる。ここが変わるなら RULE_VERSION を上げる場面。
+    const r = replayRecord(SEED, RECORD);
+    expect(r).toEqual({
+      ok: true,
+      score: (verifyRecord(SEED, RECORD) as { score: number }).score,
+      turns: (verifyRecord(SEED, RECORD) as { turns: number }).turns,
+    });
+    expect(RECORD).toEqual(makeRecord(SEED, 6));
+  });
+
+  it("AC-6: board はセッションの rule_version から決まる(リクエストの値は無視)", async () => {
+    const { db, loginAs, submit, scoreCount } = setup();
+    const cookie = await loginAs("Hanako");
+    await createSession(db, {
+      sessionId: "S1",
+      seed: SEED,
+      ruleVersion: 7,
+      nowSec: Math.floor(T0 / 1000),
+    });
+    const res = await submit("S1", cookie, { record: RECORD, rule_version: RULE_VERSION });
+    expect(res.status).toBe(200);
+    expect((await getScore(db, "S1"))?.board).toBe(boardName("score_attack", 7));
+    expect((await getScore(db, "S1"))?.board).toBe("score_attack#v7");
+    expect(scoreCount()).toBe(1);
+  });
+
+  it("AC-2: 2 回目の送信は拒否される(409)。scores は 1 件のまま", async () => {
+    const { loginAs, newSession, submit, scoreCount } = setup();
+    const cookie = await loginAs("Hanako");
+    await newSession("S1");
+    expect((await submit("S1", cookie, { record: RECORD })).status).toBe(200);
+    const again = await submit("S1", cookie, { record: RECORD });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ error: "session_unavailable" });
+    expect(scoreCount()).toBe(1);
+  });
+
+  it("AC-2: 同時に 2 回送っても、通るのは 1 本だけ", async () => {
+    const { loginAs, newSession, submit, scoreCount } = setup();
+    const cookie = await loginAs("Hanako");
+    await newSession("S1");
+    const rs = await Promise.all(
+      Array.from({ length: 5 }, () => submit("S1", cookie, { record: RECORD })),
+    );
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409, 409, 409, 409]);
+    expect(scoreCount()).toBe(1);
+  });
+
+  describe("AC-3: 記録が無効なら 422 で、scores に何も残らない(セッションは使い切らない)", () => {
+    const cases: [string, () => unknown][] = [
+      ["無効な操作が混じる", () => [0, 0, "t"]],
+      ["範囲外の操作", () => [...RECORD.slice(0, 1), 99, "t"]],
+      ["null が混じる", () => [null, "t"]],
+      ["文字列の操作", () => ["x", "t"]],
+      ["終わりに達しない(t で終わらない)", () => RECORD.filter((o) => o !== "t").slice(0, 1)],
+      ["終わったあとにも操作が続く", () => [...RECORD, 0]],
+      ["空の記録", () => []],
+    ];
+    for (const [name, make] of cases) {
+      it(name, async () => {
+        const { db, loginAs, newSession, submit, scoreCount } = setup();
+        const cookie = await loginAs("Hanako");
+        await newSession("S1");
+        const res = await submit("S1", cookie, { record: make() });
+        expect(res.status).toBe(422);
+        expect(await res.json()).toEqual({ error: "invalid_record" });
+        expect(scoreCount()).toBe(0);
+        expect((await getSession(db, "S1"))?.status).toBe("playing");
+        // 直したら同じセッションで送れる
+        expect((await submit("S1", cookie, { record: RECORD })).status).toBe(200);
+      });
+    }
+  });
+
+  describe("AC-5: 長さ・型の不正は 422", () => {
+    it("配列でない値・record が無い", async () => {
+      const { loginAs, newSession, submit, scoreCount } = setup();
+      const cookie = await loginAs("Hanako");
+      await newSession("S1");
+      for (const record of ["0,1,t", 5, { length: 3 }, null, true]) {
+        expect((await submit("S1", cookie, { record })).status).toBe(422);
+      }
+      expect((await submit("S1", cookie, {})).status).toBe(422);
+      expect(scoreCount()).toBe(0);
+    });
+
+    it("上限を超える長さは、中身を見る前に拒否", async () => {
+      const { loginAs, newSession, submit, scoreCount, lines } = setup();
+      const cookie = await loginAs("Hanako");
+      await newSession("S1");
+      const long = [...RECORD.slice(0, -1), ...Array(RECORD_MAX_LENGTH).fill(0), "t"];
+      expect(long.length).toBeGreaterThan(RECORD_MAX_LENGTH);
+      const res = await submit("S1", cookie, { record: long });
+      expect(res.status).toBe(422);
+      expect(scoreCount()).toBe(0);
+      expect(lines.join("\n")).toContain("too-long");
+    });
+
+    it("replayRecord: 上限ちょうどは再生に進む。疎配列・getter が投げる配列は拒否", () => {
+      expect(replayRecord(SEED, new Array(RECORD_MAX_LENGTH + 1).fill(0)).ok).toBe(false);
+      expect(replayRecord(SEED, new Array(RECORD_MAX_LENGTH).fill(0))).toMatchObject({
+        ok: false,
+        reason: expect.not.stringMatching(/too-long/),
+      });
+      // eslint-disable-next-line no-sparse-arrays
+      expect(replayRecord(SEED, [0, , "t"]).ok).toBe(false);
+      const sparse = new Array(3);
+      expect(replayRecord(SEED, sparse).ok).toBe(false);
+      const trap = [0, "t"];
+      Object.defineProperty(trap, 1, {
+        get() {
+          throw new Error("boom");
+        },
+      });
+      expect(replayRecord(SEED, trap)).toEqual({ ok: false, reason: "unreadable" });
+    });
+
+    it("本文が大きすぎると 413、JSON 以外は 415、壊れた JSON は 400", async () => {
+      const { loginAs, newSession, submit, post } = setup();
+      const cookie = await loginAs("Hanako");
+      await newSession("S1");
+      const big = await submit("S1", cookie, {
+        record: [],
+        pad: "x".repeat(RESULT_MAX_BODY_BYTES),
+      });
+      expect(big.status).toBe(413);
+      const text = await post("/sessions/S1/result", "record=1", {
+        cookie,
+        "content-type": "text/plain",
+      });
+      expect(text.status).toBe(415);
+      expect((await submit("S1", cookie, "{not json")).status).toBe(400);
+      expect((await submit("S1", cookie, [1, 2])).status).toBe(400);
+      expect((await submit("S1", cookie, "null")).status).toBe(400);
+    });
+  });
+
+  describe("AC-4: 認証とセッション", () => {
+    it("未ログインは 401。壊れたクッキーも 401", async () => {
+      const { newSession, submit, scoreCount, db } = setup();
+      await newSession("S1");
+      expect((await submit("S1", undefined, { record: RECORD })).status).toBe(401);
+      expect((await submit("S1", "__Host-session=bad.token", { record: RECORD })).status).toBe(401);
+      expect(scoreCount()).toBe(0);
+      expect((await getSession(db, "S1"))?.status).toBe("playing");
+    });
+
+    it("存在しないセッションは 409", async () => {
+      const { loginAs, submit } = setup();
+      const cookie = await loginAs("Hanako");
+      const res = await submit("NOPE", cookie, { record: RECORD });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "session_unavailable" });
+      expect((await submit("x".repeat(500), cookie, { record: RECORD })).status).toBe(409);
+    });
+
+    it("期限切れは 409(TTL の削除が遅れていても)", async () => {
+      const { loginAs, newSession, submit, clock, scoreCount } = setup();
+      const cookie = await loginAs("Hanako");
+      await newSession("S1");
+      clock.ms = T0 + 24 * 60 * 60 * 1000;
+      expect((await submit("S1", cookie, { record: RECORD })).status).toBe(409);
+      expect(scoreCount()).toBe(0);
+    });
+
+    it("他人が提出済みのセッションには、別のユーザーは送れない", async () => {
+      const { loginAs, newSession, submit, scoreCount, db } = setup();
+      const a = await loginAs("Hanako");
+      const b = await loginAs("Taro");
+      await newSession("S1");
+      expect((await submit("S1", a, { record: RECORD })).status).toBe(200);
+      expect((await submit("S1", b, { record: RECORD })).status).toBe(409);
+      expect(scoreCount()).toBe(1);
+      expect((await getScore(db, "S1"))?.user_id).toBe("U1");
+    });
+
+    it("user_id が他人に刻まれた playing のセッションは、前置きの検査でも弾く", async () => {
+      const { loginAs, newSession, submit, db } = setup();
+      const b = await loginAs("Taro");
+      await loginAs("Hanako");
+      await newSession("S1");
+      const row = db.tables.get(TABLES.sessions)!.get("S1")!;
+      row["user_id"] = "U2";
+      expect((await submit("S1", b, { record: RECORD })).status).toBe(409);
+    });
+
+    it("他人の session_id でも、種を知らない記録は 422 で、セッションを使い切らせない", async () => {
+      const { loginAs, newSession, submit, db } = setup();
+      const a = await loginAs("Hanako");
+      const attacker = await loginAs("Taro");
+      await newSession("S1");
+      expect((await submit("S1", attacker, { record: [0, 0, "t"] })).status).toBe(422);
+      expect((await getSession(db, "S1"))?.status).toBe("playing");
+      expect((await submit("S1", a, { record: RECORD })).status).toBe(200);
+    });
+  });
+
+  describe("失敗時の扱い", () => {
+    it("putScore が失敗すると 500。セッションは submitted のまま再送できない", async () => {
+      const { db, loginAs, newSession, submit, scoreCount } = setup();
+      const cookie = await loginAs("Hanako");
+      await newSession("S1");
+      const real = db.send.bind(db);
+      let failPut = true;
+      (db as { send: unknown }).send = async (cmd: {
+        constructor: { name: string };
+        input: { TableName?: string };
+      }) => {
+        if (
+          failPut &&
+          cmd.constructor.name === "PutCommand" &&
+          cmd.input.TableName === TABLES.scores
+        ) {
+          throw new Error("write failed");
+        }
+        return real(cmd as never);
+      };
+      const res = await submit("S1", cookie, { record: RECORD });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "internal" });
+      failPut = false;
+      expect((await getSession(db, "S1"))?.status).toBe("submitted");
+      expect((await submit("S1", cookie, { record: RECORD })).status).toBe(409);
+      expect(scoreCount()).toBe(0);
+    });
+
+    it("DB が壊れていても 500 で、中身は返さない", async () => {
+      const { db, loginAs, newSession, submit } = setup();
+      const cookie = await loginAs("Hanako");
+      await newSession("S1");
+      const real = db.send.bind(db);
+      (db as { send: unknown }).send = async (cmd: {
+        constructor: { name: string };
+        input: { TableName?: string };
+      }) => {
+        if (cmd.input.TableName === TABLES.sessions) throw new Error("secret-detail");
+        return real(cmd as never);
+      };
+      const res = await submit("S1", cookie, { record: RECORD });
+      expect(res.status).toBe(500);
+      expect(await res.text()).not.toContain("secret-detail");
+    });
+  });
+
+  it("AC-7: ログに記録の中身・クッキー・パスワードが出ない(session_id・user_id・理由コードのみ)", async () => {
+    const { loginAs, newSession, submit, lines } = setup();
+    const cookie = await loginAs("Hanako");
+    await newSession("S1");
+    await submit("S1", cookie, { record: [0, 0, "t"] });
+    await submit("S1", cookie, { record: RECORD });
+    await submit("S1", cookie, { record: RECORD });
+    const text = lines.join("\n");
+    expect(text).toContain("result_rejected");
+    expect(text).toContain("result_accepted");
+    expect(text).toContain('"session_id":"S1"');
+    expect(text).toContain('"user_id":"U1"');
+    expect(text).not.toContain(JSON.stringify(RECORD));
+    expect(text).not.toContain(cookie.split("=")[1]!);
+    expect(text).not.toContain(PW);
+    expect(text).not.toContain("Hanako");
+    expect(text).not.toContain(String(SEED));
+  });
+});
