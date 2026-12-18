@@ -41,8 +41,8 @@ export const DUMMY_PASSWORD_HASH =
 // 失敗の応答は 1 種類だけ(401 + 同じ本文)。次のどれでも区別できないようにする:
 //   名前が無い / パスワードが違う / ロック中。
 // ロック中だけ 423 や Retry-After を返すと「その名前は存在する」と教えてしまうので、あえて同じ応答にする。
-// (利用者にはロック中と分からないが、15 分待てば解ける。復旧は #34 の別の入り口。)
-function invalidCredentials(c: Context) {
+// (利用者にはロック中と分からないが、15 分待てば解ける。復旧 POST /recover も同じカウンタ・同じ応答。)
+export function invalidCredentials(c: Context) {
   c.header("Cache-Control", "no-store");
   return c.json({ error: "invalid_credentials" }, 401);
 }
@@ -125,7 +125,18 @@ export function mountAuth(app: Hono, deps: AuthDeps): void {
           }
         }
 
-        setSessionCookie(c, issueToken(record.user_id, key, nowSec));
+        setSessionCookie(
+          c,
+          issueToken(
+            {
+              userId: record.user_id,
+              nameKey: record.name_key,
+              ver: record.session_version ?? 0,
+            },
+            key,
+            nowSec,
+          ),
+        );
         c.header("Cache-Control", "no-store");
         logEvent(deps.log, "info", "login_succeeded", { user_id: record.user_id });
         return c.json({ user_id: record.user_id, display_name: record.display_name });
@@ -136,8 +147,8 @@ export function mountAuth(app: Hono, deps: AuthDeps): void {
     },
   );
 
-  // ログアウト。クッキーを失効させるだけ(ログイン済みかどうかは問わない)。
-  // トークン自体は期限まで有効なままなので、盗まれた場合の対策にはならない(ステートレスの代償)。
+  // ログアウト。クッキーを失効させるだけ(ログイン済みかどうかは問わない。本文もないので Content-Type も問わない)。
+  // この端末のトークンは期限まで有効なまま。盗まれた場合の失効は、復旧(session_version +1)で行う。
   app.post("/logout", (c) => {
     clearSessionCookie(c);
     c.header("Cache-Control", "no-store");

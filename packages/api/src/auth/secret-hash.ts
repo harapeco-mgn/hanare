@@ -94,6 +94,12 @@ export async function verifySecret(secret: string, stored: string): Promise<bool
   return timingSafeEqual(actual, parsed.key);
 }
 
+// 保存値が検証できる形か(形式・パラメータ・長さが通るか)。通らない値は verifySecret が scrypt を
+// 走らせずに false を返すので、ダミーの保存形が本当に scrypt を走らせるかの確認に使う。
+export function isVerifiable(stored: string): boolean {
+  return parse(stored) !== undefined;
+}
+
 // 保存値のパラメータが目標より弱いか。ログイン成功時に、強い値で保存し直すかの判断に使う。
 // 壊れた値は false(そもそも検証が通らないので、ここで扱わない)。
 export function needsRehash(stored: string, target: ScryptParams = SCRYPT_PARAMS): boolean {
