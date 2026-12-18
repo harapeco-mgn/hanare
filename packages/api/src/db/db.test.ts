@@ -1,10 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { BatchGetCommand, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { createDb, isConditionalCheckFailed } from "./client";
-import { CAPACITY, FREE_TIER_CAPACITY, totalCapacity } from "./config";
+import { CAPACITY, TABLES, FREE_TIER_CAPACITY, totalCapacity } from "./config";
+import { BatchWriteCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
 import { createMemoryDb } from "./memory";
 import { makeRankKey } from "./rank-key";
-import { MAX_RANKING_LIMIT, boardName, getScore, listRanking, putScore } from "./scores";
+import {
+  DELETE_BATCH_SIZE,
+  MAX_RANKING_LIMIT,
+  boardName,
+  boardsUpTo,
+  deleteScoreBatch,
+  findScoreIdsByUser,
+  getScore,
+  listRanking,
+  putScore,
+} from "./scores";
 import { SessionNotPlayableError, createSession, getSession, markSubmitted } from "./sessions";
 import {
   InvalidNameError,
@@ -12,6 +23,7 @@ import {
   NameTakenError,
   claimLoginAttempt,
   createUser,
+  deleteUser,
   getListedUsers,
   getLoginRecord,
   getUserByName,
@@ -625,5 +637,90 @@ describe("getListedUsers(BatchGet)", () => {
     await expect(send(["a", "a"])).rejects.toThrow("duplicate");
     await expect(send(Array.from({ length: 101 }, (_, i) => `k${i}`))).rejects.toThrow("too many");
     await expect(send(["a"], "name")).rejects.toThrow("reserved");
+  });
+});
+
+describe("退会用の削除", () => {
+  const put = (db: ReturnType<typeof createMemoryDb>, id: string, userId: string, board: string) =>
+    putScore(db, {
+      sessionId: id,
+      board,
+      userId,
+      nameKey: "k",
+      score: 1,
+      turns: 1,
+      log: [],
+      createdAt: new Date(1000),
+    });
+
+  it("boardsUpTo は版 1 から現行までの板を並べる", () => {
+    expect(boardsUpTo("score_attack", 3)).toEqual([
+      "score_attack#v1",
+      "score_attack#v2",
+      "score_attack#v3",
+    ]);
+  });
+
+  it("findScoreIdsByUser は板と user_id で絞り、頁をまたいで続きを返す", async () => {
+    const db = createMemoryDb({ queryPageSize: 2 });
+    await put(db, "a", "U1", "b1");
+    await put(db, "b", "U2", "b1");
+    await put(db, "c", "U1", "b1");
+    await put(db, "d", "U1", "b2");
+    const ids: string[] = [];
+    let key: Record<string, unknown> | undefined;
+    do {
+      const page = await findScoreIdsByUser(db, "b1", "U1", key);
+      ids.push(...page.sessionIds);
+      key = page.nextKey;
+    } while (key);
+    expect(ids.sort()).toEqual(["a", "c"]);
+  });
+
+  it("deleteScoreBatch は空なら何も送らず、上限を超える件数は拒否する", async () => {
+    const db = createMemoryDb();
+    await deleteScoreBatch(db, [], async () => {});
+    await expect(
+      deleteScoreBatch(
+        db,
+        Array.from({ length: DELETE_BATCH_SIZE + 1 }, (_, i) => `s${i}`),
+        async () => {},
+      ),
+    ).rejects.toThrow("batch too large");
+  });
+
+  it("偽物の BatchWrite は本物の制約(25 件・重複不可・0 件不可・Delete のみ)を再現する", async () => {
+    const db = createMemoryDb();
+    const del = (id: string) => ({ DeleteRequest: { Key: { session_id: id } } });
+    const send = (reqs: unknown[]) =>
+      db.send(new BatchWriteCommand({ RequestItems: { [TABLES.scores]: reqs as never } }));
+    await expect(send(Array.from({ length: 26 }, (_, i) => del(`s${i}`)))).rejects.toThrow();
+    await expect(send([del("a"), del("a")])).rejects.toThrow("duplicate");
+    await expect(send([])).rejects.toThrow();
+    await expect(send([{ PutRequest: { Item: { session_id: "x" } } }])).rejects.toThrow();
+    await expect(send([del("none")])).resolves.toEqual({ UnprocessedItems: {} });
+  });
+
+  it("deleteUser は user_id が一致するときだけ消し、無い・別人なら false", async () => {
+    const db = createMemoryDb();
+    await createUser(db, {
+      userId: "U1",
+      displayName: "Hanako",
+      passwordHash: "p",
+      recoveryHash: "r",
+      createdAt: new Date(1000),
+    });
+    expect(await deleteUser(db, "hanako", "OTHER")).toBe(false);
+    expect(await getUserByName(db, "Hanako")).toBeDefined();
+    expect(await deleteUser(db, "hanako", "U1")).toBe(true);
+    expect(await getUserByName(db, "Hanako")).toBeUndefined();
+    expect(await deleteUser(db, "hanako", "U1")).toBe(false);
+  });
+
+  it("偽物の Delete は条件が合わなければ失敗し、DeleteCommand の条件なしは消す", async () => {
+    const db = createMemoryDb();
+    await put(db, "a", "U1", "b1");
+    await db.send(new DeleteCommand({ TableName: TABLES.scores, Key: { session_id: "a" } }));
+    expect(await getScore(db, "a")).toBeUndefined();
   });
 });

@@ -1,6 +1,8 @@
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
+  BatchWriteCommand,
+  DeleteCommand,
   GetCommand,
   PutCommand,
   QueryCommand,
@@ -75,6 +77,7 @@ interface ExprInput {
   UpdateExpression?: string;
   KeyConditionExpression?: string;
   ProjectionExpression?: string;
+  FilterExpression?: string;
   ExpressionAttributeNames?: Record<string, string>;
   ExpressionAttributeValues?: Record<string, unknown>;
 }
@@ -88,6 +91,7 @@ function validateExpressions(i: ExprInput): void {
     i.UpdateExpression,
     i.KeyConditionExpression,
     i.ProjectionExpression,
+    i.FilterExpression,
   ];
   for (const e of exprs) {
     if (!e) continue;
@@ -199,7 +203,10 @@ function project(row: Item, expr: string | undefined, names: Names): Item {
 }
 
 // DynamoDB の代わりに使うインメモリの偽物。条件付き書き込みの挙動を再現する。
-export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> } {
+// queryPageSize: Query が 1 回で評価する件数の上限(本物の 1MB の頁に当たる。フィルタの前に数える)。
+export function createMemoryDb(
+  options: { queryPageSize?: number } = {},
+): Db & { tables: Map<string, Map<string, Item>> } {
   const tables = new Map<string, Map<string, Item>>();
   const table = (name: string): Map<string, Item> => {
     let t = tables.get(name);
@@ -262,6 +269,47 @@ export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> 
       if (total > 100) throw new Error("too many keys in batch get");
       return { Responses: responses, UnprocessedKeys: {} };
     }
+    if (command instanceof DeleteCommand) {
+      const i = command.input;
+      const t = table(i.TableName!);
+      const id = String(i.Key![KEYS[i.TableName!]!]);
+      if (
+        !checkCondition(
+          i.ConditionExpression,
+          t.get(id),
+          i.ExpressionAttributeNames,
+          i.ExpressionAttributeValues,
+        )
+      )
+        fail();
+      t.delete(id);
+      return {};
+    }
+    if (command instanceof BatchWriteCommand) {
+      // 本物の制約を再現する: 1 回 25 件まで、同じキーの重複は不可。存在しない行の削除は成功。
+      // 条件は付けられない。未処理は返さない(容量超過は呼び出し側のテストで差し込む)。
+      let total = 0;
+      for (const [name, reqs] of Object.entries(command.input.RequestItems!)) {
+        const keyName = KEYS[name]!;
+        const seen = new Set<string>();
+        for (const r of reqs) {
+          total++;
+          const del = (r as { DeleteRequest?: { Key: Item } }).DeleteRequest;
+          if (!del) throw new Error("unsupported batch write request");
+          const id = String(del.Key[keyName]);
+          if (seen.has(id)) throw new Error("duplicate keys in batch write");
+          seen.add(id);
+        }
+      }
+      if (total < 1 || total > 25) throw new Error("batch write must have 1 to 25 requests");
+      for (const [name, reqs] of Object.entries(command.input.RequestItems!)) {
+        for (const r of reqs) {
+          const del = (r as { DeleteRequest: { Key: Item } }).DeleteRequest;
+          table(name).delete(String(del.Key[KEYS[name]!]));
+        }
+      }
+      return { UnprocessedItems: {} };
+    }
     if (command instanceof UpdateCommand) {
       const i = command.input;
       const t = table(i.TableName!);
@@ -318,8 +366,26 @@ export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> 
         .filter((r) => range.every((t) => test(t[2]!, r["rank_key"], values?.[t[3]!])))
         .sort((a, b) => compare(a["rank_key"], b["rank_key"])!);
       if (i.ScanIndexForward === false) rows.reverse();
+      // 頁: ExclusiveStartKey の次から、Limit(無ければ queryPageSize)件を評価し、そのあとでフィルタする。
+      const startId = i.ExclusiveStartKey?.["session_id"];
+      const from =
+        startId === undefined ? 0 : rows.findIndex((r) => r["session_id"] === startId) + 1;
+      const size = i.Limit ?? options.queryPageSize ?? Infinity;
+      const page = rows.slice(from, from + size);
+      const hasMore = from + size < rows.length;
+      const kept = page.filter((r) => checkCondition(i.FilterExpression, r, names, values));
+      const last = page[page.length - 1];
       return {
-        Items: rows.slice(0, i.Limit).map((r) => project(r, i.ProjectionExpression, names)),
+        Items: kept.map((r) => project(r, i.ProjectionExpression, names)),
+        ...(hasMore && last
+          ? {
+              LastEvaluatedKey: {
+                session_id: last["session_id"],
+                board: last["board"],
+                rank_key: last["rank_key"],
+              },
+            }
+          : {}),
       };
     }
     throw new Error("unsupported command");
