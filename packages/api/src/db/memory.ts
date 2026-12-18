@@ -244,7 +244,7 @@ export function createMemoryDb(): Db & { tables: Map<string, Map<string, Item>> 
       const responses: Record<string, Item[]> = {};
       let total = 0;
       for (const [name, req] of Object.entries(command.input.RequestItems!)) {
-        validateExpressions(req);
+        validateExpressions(req as ExprInput);
         const keyName = KEYS[name]!;
         const seen = new Set<string>();
         const items: Item[] = [];
