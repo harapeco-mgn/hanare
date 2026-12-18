@@ -5,7 +5,8 @@
 // - 短い語(pw / pin / key / auth / session)は誤爆が多い(shipping など)ので、
 //   camelCase を snake_case に直したうえで「_ 区切りの 1 語」として一致したときだけ伏せる。
 // - 運用に要る識別子・順位のキー(session_id / rank_key / name_key / user_id)は秘密ではないので
-//   例外として通す。session_id は推測されても単独で操作できない ID(秘密はトークン側)。
+//   例外として通す。session_id は推測されても単独で操作できない ID
+//   (記録の提出にはログインと、遊び始めの応答にしか載らない種で再生した有効な記録が要る。秘密はトークン側)。
 //   これ以外の *_key や session_* は、迷ったら伏せる側に倒している(過剰でも困らない)。
 const SECRET_LONG =
   /pass(word|wd)?|recover|hash|secret|token|cookie|authorization|credential|salt|signature|api.?key|private.?key|access.?key|bearer|jwt|otp/i;
