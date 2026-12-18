@@ -37,7 +37,7 @@ export function mountRecover(app: Hono, deps: RecoverDeps): void {
   const targetParams = deps.scryptParams ?? SCRYPT_PARAMS;
 
   app.post(
-    "/recover",
+    "/password/recover",
     bodyLimit({
       maxSize: RECOVER_MAX_BODY_BYTES,
       onError: (c) => c.json({ error: "payload_too_large" }, 413),

@@ -41,7 +41,7 @@ export const DUMMY_PASSWORD_HASH =
 // 失敗の応答は 1 種類だけ(401 + 同じ本文)。次のどれでも区別できないようにする:
 //   名前が無い / パスワードが違う / ロック中。
 // ロック中だけ 423 や Retry-After を返すと「その名前は存在する」と教えてしまうので、あえて同じ応答にする。
-// (利用者にはロック中と分からないが、15 分待てば解ける。復旧 POST /recover も同じカウンタ・同じ応答。)
+// (利用者にはロック中と分からないが、15 分待てば解ける。復旧 POST /password/recover も同じカウンタ・同じ応答。)
 export function invalidCredentials(c: Context) {
   c.header("Cache-Control", "no-store");
   return c.json({ error: "invalid_credentials" }, 401);

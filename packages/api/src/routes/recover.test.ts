@@ -1,5 +1,18 @@
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// scrypt の呼び出し回数を数える(中身は本物のまま)。
+const counter = vi.hoisted(() => ({ scrypts: 0 }));
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return {
+    ...actual,
+    scrypt: (...args: Parameters<typeof actual.scrypt>) => {
+      counter.scrypts++;
+      return actual.scrypt(...args);
+    },
+  };
+});
 import { createApp } from "../app";
 import type { Db } from "../db/client";
 import { requireAuth, type AuthEnv } from "../auth/require-auth";
@@ -44,7 +57,7 @@ function setup() {
   const register = (name = "Hanako") => json("/users", { name, password: PW });
   const login = (name: string, password: string) => json("/login", { name, password });
   const recover = (name: string, recovery_code: string, new_password = NEW_PW) =>
-    json("/recover", { name, recovery_code, new_password });
+    json("/password/recover", { name, recovery_code, new_password });
   const guarded = () => {
     const g = new Hono<AuthEnv>();
     g.get(
@@ -59,7 +72,24 @@ function setup() {
 
 const cookieOf = (res: Response) => (res.headers.get("set-cookie") ?? "").split(";")[0]!;
 
-describe("POST /recover", () => {
+describe("POST /password/recover", () => {
+  beforeEach(() => {
+    counter.scrypts = 0;
+  });
+
+  it("旧パス /recover は 404", async () => {
+    const { json } = setup();
+    expect(
+      (
+        await json("/recover", {
+          name: "Hanako",
+          recovery_code: CODE1,
+          new_password: NEW_PW,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("AC-1: 正しい復旧コードで新しいパスワードになり、古いパスワードは使えない", async () => {
     const { register, recover, login } = setup();
     await register();
@@ -131,13 +161,19 @@ describe("POST /recover", () => {
     expect(await getLoginRecord(db, "Hanako")).toMatchObject({ failed_count: 0, locked_until: 0 });
   });
 
-  it("AC-6: 名前がなくてもロック中でも scrypt を 1 回走らせる(ダミーの保存形)", async () => {
-    // 名前なし: 本番パラメータのダミーが使われるので、軽いパラメータの行より遅い。ここでは走ることを副作用で確かめる。
-    const { recover } = setup();
-    const t0 = performance.now();
-    const res = await recover("Nobody", CODE1);
-    expect(res.status).toBe(401);
-    expect(performance.now() - t0).toBeGreaterThan(5);
+  it("AC-6: 名前がなくてもロック中でも、コード違いと同じく scrypt を 1 回だけ走らせる", async () => {
+    const { register, recover, login } = setup();
+    await register();
+    const count = async (f: () => Response | Promise<Response>) => {
+      counter.scrypts = 0;
+      expect((await f()).status).toBe(401);
+      return counter.scrypts;
+    };
+    const wrong = await count(() => recover("Hanako", "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ"));
+    const noUser = await count(() => recover("Nobody", CODE1));
+    for (let i = 0; i < 5; i++) await login("Hanako", "wrong-password");
+    const locked = await count(() => recover("Hanako", CODE1));
+    expect([wrong, noUser, locked]).toEqual([1, 1, 1]);
   });
 
   it("AC-5: 復旧すると、発行済みのトークンは全て失効する。クッキーは発行しない", async () => {
@@ -171,10 +207,12 @@ describe("POST /recover", () => {
   it("AC-7: 入力の検査(415・400・413)。形の不正は失敗に数えない", async () => {
     const { register, json, recover, db } = setup();
     await register();
-    expect((await json("/recover", "x", { "content-type": "text/plain" })).status).toBe(415);
-    expect((await json("/recover", "{oops")).status).toBe(400);
-    expect((await json("/recover", "[]")).status).toBe(400);
-    expect((await json("/recover", "null")).status).toBe(400);
+    expect((await json("/password/recover", "x", { "content-type": "text/plain" })).status).toBe(
+      415,
+    );
+    expect((await json("/password/recover", "{oops")).status).toBe(400);
+    expect((await json("/password/recover", "[]")).status).toBe(400);
+    expect((await json("/password/recover", "null")).status).toBe(400);
     const bad: unknown[] = [
       { recovery_code: CODE1, new_password: NEW_PW },
       { name: 1, recovery_code: CODE1, new_password: NEW_PW },
@@ -190,8 +228,8 @@ describe("POST /recover", () => {
       { name: "Hanako", recovery_code: CODE1, new_password: "short" },
       { name: "Hanako", recovery_code: CODE1, new_password: "a".repeat(129) },
     ];
-    for (const b of bad) expect((await json("/recover", b)).status).toBe(400);
-    const big = await json("/recover", {
+    for (const b of bad) expect((await json("/password/recover", b)).status).toBe(400);
+    const big = await json("/password/recover", {
       name: "Hanako",
       recovery_code: CODE1,
       new_password: NEW_PW,
@@ -216,7 +254,7 @@ describe("POST /recover", () => {
       getSigningKey: async () => KEY,
       log: () => {},
     });
-    const res = await app.request("/recover", {
+    const res = await app.request("/password/recover", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "Hanako", recovery_code: CODE1, new_password: NEW_PW }),
