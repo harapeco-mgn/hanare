@@ -72,7 +72,10 @@ export class RankedSource {
   prefetch(): Promise<void> {
     const now = this.#nowMs();
     if (this.#userId() === null || this.#ticketFresh(now)) return Promise.resolve();
-    if (this.#fetchingSinceMs !== null && isWithin(now - this.#fetchingSinceMs, PREFETCH_STALE_MS)) {
+    if (
+      this.#fetchingSinceMs !== null &&
+      isWithin(now - this.#fetchingSinceMs, PREFETCH_STALE_MS)
+    ) {
       return Promise.resolve();
     }
     const generation = ++this.#generation;

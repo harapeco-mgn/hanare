@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import { verifyRecord, type Op } from "@hanare/rules";
 import { createApiClient, sha256Hex, type FetchLike } from "./api";
 import { Game } from "./progress";
-import { PREFETCH_STALE_MS, RankedSource, TICKET_MAX_AGE_MS, loginExpired, submitNote } from "./ranked";
+import {
+  PREFETCH_STALE_MS,
+  RankedSource,
+  TICKET_MAX_AGE_MS,
+  loginExpired,
+  submitNote,
+} from "./ranked";
 import { texts } from "./texts";
 
 interface Call {
