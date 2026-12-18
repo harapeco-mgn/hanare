@@ -119,4 +119,14 @@ describe("POST /sessions", () => {
     expect(out).toContain("session_create_failed");
     expect(out).not.toContain("secret detail");
   });
+
+  it("時刻・種・ID・ログを省くと実物が使われる", async () => {
+    const db = createMemoryDb();
+    const app = createApp({ db });
+    const res = await app.request("/sessions", { method: "POST" });
+    const body = (await res.json()) as { session_id: string; seed: number };
+    expect(res.status).toBe(201);
+    expect(body.session_id).toMatch(/^[0-9A-Z]{26}$/);
+    expect(await getSession(db, body.session_id)).toMatchObject({ seed: body.seed });
+  });
 });
