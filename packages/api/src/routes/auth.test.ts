@@ -1,14 +1,17 @@
+import { createHmac } from "node:crypto";
 import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../app";
 import { verifyPassword } from "../auth/secret-hash";
 import { requireAuth, type AuthEnv } from "../auth/require-auth";
 import { TOKEN_TTL_SECONDS, issueToken } from "../auth/token";
 import { LOGIN_LOCK_SECONDS } from "../db/config";
+import type { Db } from "../db/client";
 import { createMemoryDb } from "../db/memory";
-import { getLoginRecord } from "../db/users";
-import { LOGIN_MAX_BODY_BYTES } from "./auth";
+import { createUser, getLoginRecord, recoverPassword } from "../db/users";
+import { DUMMY_PASSWORD_HASH, LOGIN_MAX_BODY_BYTES } from "./auth";
+import { SCRYPT_PARAMS, isVerifiable, needsRehash } from "../auth/secret-hash";
 
 const T0 = 1_800_000_000_000;
 const PW = "hunter2-hunter2";
@@ -74,8 +77,8 @@ describe("POST /login", () => {
   });
 
   it("発行されたクッキーで requireAuth を通れる", async () => {
-    const { register, login } = setup();
-    const { app: guarded } = guardedApp();
+    const { register, login, memory } = setup();
+    const { app: guarded } = guardedApp(memory);
     await register();
     const res = await login("Hanako", PW);
     const cookie = cookieOf(res).split(";")[0]!;
@@ -83,10 +86,12 @@ describe("POST /login", () => {
     expect(await ok.json()).toEqual({ user_id: "U1" });
   });
 
-  function guardedApp() {
+  function guardedApp(db: Db) {
     const app = new Hono<AuthEnv>();
-    app.get("/me", requireAuth({ nowMs: () => T0, getSigningKey: async () => KEY }), (c) =>
-      c.json({ user_id: c.get("userId") }),
+    app.get(
+      "/me",
+      requireAuth({ db: () => db, nowMs: () => T0, getSigningKey: async () => KEY }),
+      (c) => c.json({ user_id: c.get("userId") }),
     );
     return { app };
   }
@@ -308,22 +313,79 @@ describe("POST /logout", () => {
 
 describe("requireAuth", () => {
   const nowRef = { ms: T0 };
+  const NK = "hanako";
+  let db: ReturnType<typeof createMemoryDb>;
+  beforeEach(async () => {
+    db = createMemoryDb();
+    await createUser(db, {
+      userId: "U1",
+      displayName: "Hanako",
+      passwordHash: "x",
+      recoveryHash: "y",
+      createdAt: new Date(T0),
+    });
+  });
   function guarded(getSigningKey: () => Promise<Uint8Array> = async () => KEY) {
     const app = new Hono<AuthEnv>();
-    app.get("/me", requireAuth({ nowMs: () => nowRef.ms, getSigningKey }), (c) =>
+    app.get("/me", requireAuth({ db: () => db, nowMs: () => nowRef.ms, getSigningKey }), (c) =>
       c.json({ user_id: c.get("userId") }),
     );
     return app;
   }
   const get = (app: Hono<AuthEnv>, cookie?: string) =>
     app.request("/me", cookie ? { headers: { cookie } } : {});
-  const token = () => issueToken("U1", KEY, Math.floor(T0 / 1000));
+  const token = (claims = { userId: "U1", nameKey: NK, ver: 0 }) =>
+    issueToken(claims, KEY, Math.floor(T0 / 1000));
 
   it("正しいトークンなら user_id が読める", async () => {
     nowRef.ms = T0;
     const res = await get(guarded(), `__Host-session=${token()}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ user_id: "U1" });
+  });
+
+  it("AC-5: ver が合わない(復旧で上がった)・user_id が違う・ユーザーがいないトークンは 401", async () => {
+    nowRef.ms = T0;
+    const t = token();
+    expect((await get(guarded(), `__Host-session=${t}`)).status).toBe(200);
+    // session_version を上げる
+    await recoverPassword(db, NK, "y", "x2", "y2");
+    expect((await get(guarded(), `__Host-session=${t}`)).status).toBe(401);
+    // 新しい世代のトークンは通る
+    expect(
+      (await get(guarded(), `__Host-session=${token({ userId: "U1", nameKey: NK, ver: 1 })}`))
+        .status,
+    ).toBe(200);
+    // 未来の ver も通さない
+    expect(
+      (await get(guarded(), `__Host-session=${token({ userId: "U1", nameKey: NK, ver: 2 })}`))
+        .status,
+    ).toBe(401);
+    // 別人の user_id(退会後に同じ名前を取られた場合など)
+    expect(
+      (await get(guarded(), `__Host-session=${token({ userId: "U9", nameKey: NK, ver: 1 })}`))
+        .status,
+    ).toBe(401);
+    // 存在しないユーザー
+    expect(
+      (await get(guarded(), `__Host-session=${token({ userId: "U1", nameKey: "nobody", ver: 0 })}`))
+        .status,
+    ).toBe(401);
+  });
+
+  it("AC-5: session_version が無い古い行は 0 とみなす", async () => {
+    nowRef.ms = T0;
+    delete db.tables.get("hanare-users")?.get(NK)?.["session_version"];
+    expect((await get(guarded(), `__Host-session=${token()}`)).status).toBe(200);
+  });
+
+  it("AC-5: 旧形式(ver・nk なし)のトークンは 401", async () => {
+    nowRef.ms = T0;
+    const p = Buffer.from(
+      JSON.stringify({ sub: "U1", iat: T0 / 1000, exp: T0 / 1000 + 100 }),
+    ).toString("base64url");
+    const sig = createHmac("sha256", KEY).update(p).digest("base64url");
+    expect((await get(guarded(), `__Host-session=${p}.${sig}`)).status).toBe(401);
   });
 
   it("AC-4: クッキーなし・署名を壊したもの・期限切れ・別名のクッキーは 401", async () => {
@@ -353,5 +415,20 @@ describe("requireAuth", () => {
       `__Host-session=${token()}`,
     );
     expect(res.status).toBe(500);
+  });
+});
+
+describe("DUMMY_PASSWORD_HASH", () => {
+  it("AC-8: 本番のパラメータで parse を通る(= verify で scrypt が実際に走る)", () => {
+    expect(isVerifiable(DUMMY_PASSWORD_HASH)).toBe(true);
+    // 本番のパラメータと同じ重さ(弱ければ needsRehash が true になる)。
+    expect(needsRehash(DUMMY_PASSWORD_HASH, SCRYPT_PARAMS)).toBe(false);
+    expect(DUMMY_PASSWORD_HASH).toContain(
+      `N=${SCRYPT_PARAMS.N},r=${SCRYPT_PARAMS.r},p=${SCRYPT_PARAMS.p}`,
+    );
+  });
+
+  it("verifyPassword はダミーに対して false を返す", async () => {
+    expect(await verifyPassword("anything", DUMMY_PASSWORD_HASH)).toBe(false);
   });
 });

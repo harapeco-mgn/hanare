@@ -11,6 +11,9 @@ export interface UserItem {
   recovery_hash: string;
   failed_count: number;
   locked_until: number;
+  // 発行済みトークンの世代。復旧・パスワード変更で +1 して、古いトークンを全て失効させる。
+  // 無い行(この項目を足す前に作られたもの)は 0 とみなす。
+  session_version?: number;
   created_at: string;
 }
 
@@ -73,6 +76,7 @@ export async function createUser(
     recovery_hash: input.recoveryHash,
     failed_count: 0,
     locked_until: 0,
+    session_version: 0,
     created_at: input.createdAt.toISOString(),
   };
   try {
@@ -113,6 +117,27 @@ export async function getLoginRecord(db: Db, displayName: string): Promise<UserI
     new GetCommand({ TableName: TABLES.users, Key: { name_key: nameKey } }),
   );
   return out.Item as UserItem | undefined;
+}
+
+// トークンの照合専用。秘密(ハッシュ)を含まない項目だけを読む。無ければ undefined(退会済み・存在しない)。
+export interface SessionState {
+  user_id: string;
+  session_version: number;
+}
+
+export async function getSessionState(db: Db, nameKey: string): Promise<SessionState | undefined> {
+  const out = await db.send(
+    new GetCommand({
+      TableName: TABLES.users,
+      Key: { name_key: nameKey },
+      ProjectionExpression: "user_id, session_version",
+    }),
+  );
+  if (!out.Item) return undefined;
+  return {
+    user_id: String(out.Item["user_id"]),
+    session_version: Number(out.Item["session_version"] ?? 0),
+  };
 }
 
 function safeNameKey(displayName: string): string | undefined {
@@ -246,6 +271,40 @@ export async function resetLoginFailures(db: Db, nameKey: string): Promise<boole
         UpdateExpression: "SET failed_count = :zero, locked_until = :zero",
         ConditionExpression: "attribute_exists(name_key)",
         ExpressionAttributeValues: { ":zero": 0 },
+      }),
+    );
+    return true;
+  } catch (e) {
+    if (isConditionalCheckFailed(e)) return false;
+    throw e;
+  }
+}
+
+// 復旧の確定。パスワードと復旧コードを差し替え、session_version を +1 し、失敗の数えとロックを戻す。
+// すべて 1 回の条件付き更新で行い、条件は「元の復旧ハッシュのまま」。同じ復旧コードを同時に使った
+// 2 本目は条件に落ちて false になる(二重に成功しない)。成功したら true。
+export async function recoverPassword(
+  db: Db,
+  nameKey: string,
+  expectedOldRecoveryHash: string,
+  newPasswordHash: string,
+  newRecoveryHash: string,
+): Promise<boolean> {
+  try {
+    await db.send(
+      new UpdateCommand({
+        TableName: TABLES.users,
+        Key: { name_key: nameKey },
+        UpdateExpression:
+          "SET password_hash = :pw, recovery_hash = :rc, failed_count = :zero, locked_until = :zero ADD session_version :one",
+        ConditionExpression: "attribute_exists(name_key) AND recovery_hash = :old",
+        ExpressionAttributeValues: {
+          ":pw": newPasswordHash,
+          ":rc": newRecoveryHash,
+          ":old": expectedOldRecoveryHash,
+          ":zero": 0,
+          ":one": 1,
+        },
       }),
     );
     return true;

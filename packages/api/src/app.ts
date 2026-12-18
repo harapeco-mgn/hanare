@@ -7,6 +7,7 @@ import { newRecoveryCode } from "./auth/recovery-code";
 import { parseBlocklist } from "./auth/name-rules";
 import { createSsmSigningKeyProvider, type GetSigningKey } from "./auth/signing-key";
 import { mountAuth } from "./routes/auth";
+import { mountRecover } from "./routes/recover";
 import { mountSessions, type SessionsDeps } from "./routes/sessions";
 import { mountUsers, type UsersDeps } from "./routes/users";
 
@@ -57,6 +58,13 @@ export function createApp(deps: AppDeps = {}): Hono {
     db: () => (db ??= createDb()),
     nowMs,
     getSigningKey,
+    ...(deps.scryptParams ? { scryptParams: deps.scryptParams } : {}),
+    log,
+  });
+  mountRecover(app, {
+    db: () => (db ??= createDb()),
+    nowMs,
+    newRecoveryCode: deps.newRecoveryCode ?? (() => newRecoveryCode()),
     ...(deps.scryptParams ? { scryptParams: deps.scryptParams } : {}),
     log,
   });
