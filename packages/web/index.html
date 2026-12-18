@@ -132,6 +132,71 @@
         overflow-y: hidden;
         touch-action: pan-x;
       }
+      #account {
+        z-index: 20;
+        background: rgba(20, 18, 30, 0.45);
+      }
+      #account .panel {
+        box-sizing: border-box;
+        width: min(92vw, 380px);
+        max-height: 96dvh;
+        overflow: auto;
+        background: #fff;
+        align-items: stretch;
+        text-align: left;
+      }
+      #account h2 {
+        margin: 0;
+        font-size: 20px;
+        text-align: center;
+      }
+      #account form,
+      #account section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      #account label {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 14px;
+      }
+      #account input {
+        box-sizing: border-box;
+        min-height: 44px;
+        padding: 0 10px;
+        font: inherit;
+        font-size: 16px;
+        border: 2px solid #2b2a35;
+        border-radius: 6px;
+      }
+      #account p {
+        margin: 0;
+        font-size: 14px;
+      }
+      #account-message {
+        min-height: 1.4em;
+        color: #8a2d2d;
+      }
+      #code-warning {
+        font-weight: bold;
+      }
+      #code-value {
+        padding: 10px;
+        font-family: ui-monospace, monospace;
+        font-size: 18px;
+        text-align: center;
+        word-break: break-all;
+        user-select: all;
+        background: #f3f0e2;
+        border-radius: 6px;
+      }
+      .link-button {
+        border-color: transparent;
+        background: transparent;
+        text-decoration: underline;
+      }
     </style>
   </head>
   <body>
@@ -151,6 +216,7 @@
         <p id="title-sub"></p>
         <p id="title-best" hidden></p>
         <button id="start" type="button"></button>
+        <button id="account-title" type="button" class="account-open"></button>
         <button id="mute-title" type="button" aria-pressed="false"></button>
       </div>
     </div>
@@ -164,8 +230,136 @@
         <div id="actions">
           <button id="again" type="button" aria-disabled="true"></button>
           <button id="share" type="button" aria-disabled="true" hidden></button>
+          <button id="account-result" type="button" class="account-open"></button>
           <button id="mute-result" type="button" aria-pressed="false"></button>
         </div>
+      </div>
+    </div>
+    <div
+      id="account"
+      class="overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="account-heading"
+      hidden
+    >
+      <div class="panel">
+        <h2 id="account-heading"></h2>
+        <p id="account-message" role="alert"></p>
+        <form id="view-login" data-view="login">
+          <label
+            ><span data-text="nameLabel"></span
+            ><input
+              id="login-name"
+              name="username"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+          /></label>
+          <label
+            ><span data-text="passwordLabel"></span
+            ><input
+              id="login-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+          /></label>
+          <button type="submit" data-text="loginSubmit"></button>
+          <button
+            type="button"
+            class="link-button"
+            data-go="register"
+            data-text="toRegister"
+          ></button>
+          <button
+            type="button"
+            class="link-button"
+            data-go="recover"
+            data-text="toRecover"
+          ></button>
+        </form>
+        <form id="view-register" data-view="register">
+          <label
+            ><span data-text="nameLabel"></span
+            ><input
+              id="register-name"
+              name="username"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+          /></label>
+          <p data-text="nameHint"></p>
+          <label
+            ><span data-text="passwordLabel"></span
+            ><input
+              id="register-password"
+              name="new-password"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="128"
+              required
+          /></label>
+          <p data-text="passwordHint"></p>
+          <button type="submit" data-text="registerSubmit"></button>
+          <button type="button" class="link-button" data-go="login" data-text="toLogin"></button>
+        </form>
+        <form id="view-recover" data-view="recover">
+          <label
+            ><span data-text="nameLabel"></span
+            ><input
+              id="recover-name"
+              name="username"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+          /></label>
+          <label
+            ><span data-text="recoveryCodeLabel"></span
+            ><input
+              id="recover-code"
+              name="recovery-code"
+              type="text"
+              inputmode="text"
+              autocomplete="off"
+              autocapitalize="characters"
+              autocorrect="off"
+              spellcheck="false"
+              required
+          /></label>
+          <label
+            ><span data-text="newPasswordLabel"></span
+            ><input
+              id="recover-password"
+              name="new-password"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="128"
+              required
+          /></label>
+          <button type="submit" data-text="recoverSubmit"></button>
+          <button type="button" class="link-button" data-go="login" data-text="toLogin"></button>
+        </form>
+        <section id="view-code" data-view="code">
+          <p id="code-warning" data-text="codeWarning"></p>
+          <p id="code-note"></p>
+          <output id="code-value"></output>
+          <button id="code-copy" type="button" data-text="copy"></button>
+          <button id="code-done" type="button" data-text="codeDone"></button>
+        </section>
+        <section id="view-user" data-view="user">
+          <p data-text="userNote"></p>
+          <button id="logout" type="button" data-text="logoutSubmit"></button>
+        </section>
+        <button id="account-close" type="button" class="link-button" data-text="close"></button>
       </div>
     </div>
     <script type="module" src="/src/dom/main.ts"></script>
