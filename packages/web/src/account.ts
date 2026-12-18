@@ -13,6 +13,10 @@ export interface User {
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; message: string };
 
+/** 退会の結果。失敗したとき、画面をどこへ戻すか(`next`)も返す。 */
+export type WithdrawOutcome =
+  { ok: true } | { ok: false; message: string; next: "input" | "confirm" | "login" };
+
 function len(s: string): number {
   return [...s].length;
 }
@@ -100,6 +104,35 @@ export class Account {
       this.#user = null;
       return { ok: true };
     });
+  }
+
+  /**
+   * 退会。確認は呼び出し側(WithdrawFlow)が済ませてから呼ぶ。パスワードは本文で 1 回送るだけで、残さない。
+   * 成功したときだけログイン状態を外す(成功する前に画面側の状態を消さない)。
+   * 中断(503)は、同じ要求をもう一度送れば続きから終わる。自動では再送しない。
+   */
+  async withdraw(password: string): Promise<WithdrawOutcome> {
+    const r = await this.#guard<WithdrawOutcome>(async () => {
+      if (password === "")
+        return { ok: false, message: accountTexts.passwordRequired, next: "input" };
+      const res = await this.#client.request("DELETE", "/me", { password });
+      if (res.ok) {
+        this.#user = null;
+        return { ok: true };
+      }
+      const message = failureMessage(res, "withdraw");
+      if (res.kind === "invalid_credentials") {
+        if (res.code === "unauthorized") {
+          this.#user = null;
+          return { ok: false, message, next: "login" };
+        }
+        return { ok: false, message, next: "input" };
+      }
+      // 400 は同じ入力を送り直しても同じ失敗になるので、入力へ戻す。
+      if (res.kind === "invalid_input") return { ok: false, message, next: "input" };
+      return { ok: false, message, next: "confirm" };
+    });
+    return "next" in r || r.ok ? r : { ...r, next: "confirm" };
   }
 
   /** 復旧。成功しても、ログインはしない(サーバーが古いトークンを失効させるため)。 */

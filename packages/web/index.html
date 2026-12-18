@@ -184,6 +184,15 @@
         min-height: 1.4em;
         color: #8a2d2d;
       }
+      #policy-body h3 {
+        margin: 8px 0 2px;
+        font-size: 15px;
+      }
+      #policy-body ul {
+        margin: 0;
+        padding-left: 1.4em;
+        font-size: 14px;
+      }
       #code-warning {
         font-weight: bold;
       }
@@ -343,6 +352,12 @@
             data-go="recover"
             data-text="toRecover"
           ></button>
+          <button
+            type="button"
+            class="link-button"
+            data-go="policy"
+            data-text="policyLink"
+          ></button>
         </form>
         <form id="view-register" data-view="register">
           <label
@@ -371,6 +386,12 @@
           <p data-text="passwordHint"></p>
           <button type="submit" data-text="registerSubmit"></button>
           <button type="button" class="link-button" data-go="login" data-text="toLogin"></button>
+          <button
+            type="button"
+            class="link-button"
+            data-go="policy"
+            data-text="policyLink"
+          ></button>
         </form>
         <form id="view-recover" data-view="recover">
           <label
@@ -421,7 +442,48 @@
         <section id="view-user" data-view="user">
           <p data-text="userNote"></p>
           <button id="logout" type="button" data-text="logoutSubmit"></button>
+          <button
+            type="button"
+            class="link-button"
+            data-go="policy"
+            data-text="policyLink"
+          ></button>
+          <button
+            type="button"
+            class="link-button"
+            data-go="withdraw"
+            data-text="toWithdraw"
+          ></button>
         </section>
+        <section id="view-policy" data-view="policy">
+          <div id="policy-body"></div>
+          <button id="policy-back" type="button" data-text="policyBack"></button>
+        </section>
+        <form id="view-withdraw" data-view="withdraw">
+          <p data-text="withdrawNote"></p>
+          <p data-text="withdrawPasswordNote"></p>
+          <label
+            ><span data-text="passwordLabel"></span
+            ><input
+              id="withdraw-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+          /></label>
+          <button type="submit" data-text="withdrawNext"></button>
+          <button
+            id="withdraw-cancel"
+            type="button"
+            class="link-button"
+            data-text="withdrawCancel"
+          ></button>
+        </form>
+        <form id="view-confirm" data-view="confirm">
+          <p data-text="confirmNote"></p>
+          <button id="confirm-cancel" type="button" data-text="withdrawCancel"></button>
+          <button type="submit" data-text="withdrawSubmit"></button>
+        </form>
         <button id="account-close" type="button" class="link-button" data-text="close"></button>
       </div>
     </div>
