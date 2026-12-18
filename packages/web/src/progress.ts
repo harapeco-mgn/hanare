@@ -1,4 +1,4 @@
-import type { EndReason, State } from "@hanare/rules";
+import type { EndReason, Op, State } from "@hanare/rules";
 import { darkness, resultTiming, type ResultTiming } from "./blackout";
 import { TURN_LEAD_MS, poseAt, type Pose } from "./effects";
 import { Walkers, figuresAt, type Figure } from "./people";
@@ -22,7 +22,7 @@ export interface TurnReveal {
  */
 export class Game {
   readonly #newSeed: () => number;
-  readonly #onEnd: (state: State) => void;
+  readonly #onEnd: (state: State, record: readonly Op[]) => void;
   #stage: Stage = "title";
   #session: Session | null = null;
   #timer = createTimer(0);
@@ -37,7 +37,10 @@ export class Game {
   #motionBaseMs = 0;
   #arriveMs = 0;
 
-  constructor(newSeed: () => number, onEnd: (state: State) => void = () => {}) {
+  constructor(
+    newSeed: () => number,
+    onEnd: (state: State, record: readonly Op[]) => void = () => {},
+  ) {
     this.#newSeed = newSeed;
     this.#onEnd = onEnd;
   }
@@ -212,6 +215,6 @@ export class Game {
           )
         : this.#motionMs;
     this.#arriveWaitMs = this.#arriveMs - this.#motionBaseMs;
-    this.#onEnd(session.state);
+    this.#onEnd(session.state, session.record);
   }
 }

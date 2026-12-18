@@ -11,9 +11,14 @@ import { texts } from "../texts";
 import { emptySlots } from "../view";
 import { bgmPlan } from "../bgm";
 import { MuteKeeper, muteButtonView } from "../mute";
+import { Account } from "../account";
+import { createApiClient } from "../api";
+import { RankedSource, loginExpired, submitNote, type SubmitOutcome } from "../ranked";
 import { initAccount } from "./account";
 import { createBgm } from "./audio";
 import { canvasPainter } from "./canvasPainter";
+import { wallClockMs } from "./clock";
+import { browserFetch } from "./http";
 import { browserStorage } from "./storage";
 
 // DOM への配線だけ。判断はすべて、DOM に触れない純粋なモジュールに任せる。
@@ -65,16 +70,42 @@ syncMute();
 let lastBest: BestResult = { best: null, improved: false };
 // 最初の種だけ ?seed= が効く(開発サーバーのとき)。以後は乱数。
 let firstSeed: number | null = chooseSeed(location.search, import.meta.env.DEV);
+const client = createApiClient(browserFetch);
+const account = new Account(client);
+// 種は遊びを始める瞬間に同期で決まる(サーバーの種が先に取れていればそれ、まだなら画面側の種)。通信は待たない。
+const ranked = new RankedSource(
+  client,
+  () => account.user?.userId ?? null,
+  wallClockMs,
+  randomSeed,
+);
 const game = new Game(
   () => {
-    const seed = firstSeed ?? randomSeed();
+    const forced = firstSeed;
     firstSeed = null;
-    return seed;
+    setSubmit(null);
+    return ranked.take(forced);
   },
-  (state) => {
+  (state, record) => {
     lastBest = best.submit(state.served);
+    // 記録を送るのは裏で。失敗しても結果画面とベストは変わらない。
+    const round = game.session;
+    if (ranked.sendable) setSubmit("sending");
+    void ranked.finish(state, record).then((outcome) => {
+      // ログイン切れは、次の遊びが始まっていても反映する(表示だけは次の遊びのものを消さない)。
+      if (loginExpired(outcome)) {
+        account.expire();
+        accountView.refresh();
+      }
+      if (game.session !== round) return;
+      setSubmit(outcome.kind === "skipped" ? null : outcome);
+    });
   },
 );
+
+function setSubmit(value: SubmitOutcome | "sending" | null): void {
+  setText("submit-note", value === null ? null : submitNote(value));
+}
 
 let scale = scaleFor(innerWidth, innerHeight);
 let dirty = true;
@@ -238,7 +269,10 @@ el("title-name-text").textContent = texts.title;
 el("title-ruby").textContent = texts.titleRuby;
 el("title-sub").textContent = texts.titleSub;
 document.title = texts.title;
-initAccount();
+const accountView = initAccount(account, () => {
+  if (account.user === null) ranked.drop();
+  else void ranked.prefetch();
+});
 addEventListener("resize", resize);
 resize();
 requestAnimationFrame(frame);

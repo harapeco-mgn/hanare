@@ -215,3 +215,13 @@ describe("文言", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("ログインの失効", () => {
+  it("expire でログイン状態だけ外れる", async () => {
+    const { account } = make({ "/api/login": loginOk });
+    await account.login("たろう", "password1");
+    expect(account.user).not.toBeNull();
+    account.expire();
+    expect(account.user).toBeNull();
+  });
+});
