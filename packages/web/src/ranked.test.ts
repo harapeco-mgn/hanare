@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { verifyRecord, type Op } from "@hanare/rules";
 import { createApiClient, sha256Hex, type FetchLike } from "./api";
 import { Game } from "./progress";
-import { PREFETCH_STALE_MS, RankedSource, TICKET_MAX_AGE_MS, submitNote } from "./ranked";
+import { PREFETCH_STALE_MS, RankedSource, TICKET_MAX_AGE_MS, loginExpired, submitNote } from "./ranked";
 import { texts } from "./texts";
 
 interface Call {
@@ -112,6 +112,29 @@ describe("種の受け取り(開始を待たせない)", () => {
     await source.prefetch();
     state.now += TICKET_MAX_AGE_MS;
     expect(source.take()).toBe(777);
+  });
+
+  it("壁時計が逆行して経過が負になった種は、古いものとして使わない", async () => {
+    const { source, state } = setup({});
+    await source.prefetch();
+    state.now -= 1;
+    expect(source.take()).toBe(777);
+  });
+
+  it("壁時計が逆行しても、固まった取得は取り直せる", () => {
+    const gate = new Promise<void>(() => {});
+    const { source, calls, state } = setup({ gate });
+    void source.prefetch();
+    state.now -= 1;
+    void source.prefetch();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("ログイン切れの判定は、失敗の理由が invalid_credentials のときだけ", () => {
+    expect(loginExpired({ kind: "failed", reason: "invalid_credentials" })).toBe(true);
+    expect(loginExpired({ kind: "failed", reason: "network" })).toBe(false);
+    expect(loginExpired({ kind: "sent" })).toBe(false);
+    expect(loginExpired({ kind: "skipped" })).toBe(false);
   });
 
   it("ログアウトで取っておいた種を捨て、取得中の結果も採らない", async () => {

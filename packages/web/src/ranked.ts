@@ -72,7 +72,7 @@ export class RankedSource {
   prefetch(): Promise<void> {
     const now = this.#nowMs();
     if (this.#userId() === null || this.#ticketFresh(now)) return Promise.resolve();
-    if (this.#fetchingSinceMs !== null && now - this.#fetchingSinceMs < PREFETCH_STALE_MS) {
+    if (this.#fetchingSinceMs !== null && isWithin(now - this.#fetchingSinceMs, PREFETCH_STALE_MS)) {
       return Promise.resolve();
     }
     const generation = ++this.#generation;
@@ -135,8 +135,18 @@ export class RankedSource {
   }
 
   #ticketFresh(now: number): boolean {
-    return this.#ticket !== null && now - this.#ticket.atMs < TICKET_MAX_AGE_MS;
+    return this.#ticket !== null && isWithin(now - this.#ticket.atMs, TICKET_MAX_AGE_MS);
   }
+}
+
+/** 経過が 0 以上で上限未満か。壁時計が逆行して負になったものは、古いものとして扱う。 */
+function isWithin(elapsedMs: number, limitMs: number): boolean {
+  return elapsedMs >= 0 && elapsedMs < limitMs;
+}
+
+/** 送信の結果が、ログインが切れていた(作り直しが要る)ことを示すか。画面が次の遊びに移っていても見る。 */
+export function loginExpired(outcome: SubmitOutcome): boolean {
+  return outcome.kind === "failed" && outcome.reason === "invalid_credentials";
 }
 
 /** 結果画面の小さな一行。送らなかった(null)ときは何も出さない。 */

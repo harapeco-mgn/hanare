@@ -13,7 +13,7 @@ import { bgmPlan } from "../bgm";
 import { MuteKeeper, muteButtonView } from "../mute";
 import { Account } from "../account";
 import { createApiClient } from "../api";
-import { RankedSource, submitNote, type SubmitOutcome } from "../ranked";
+import { RankedSource, loginExpired, submitNote, type SubmitOutcome } from "../ranked";
 import { initAccount } from "./account";
 import { createBgm } from "./audio";
 import { canvasPainter } from "./canvasPainter";
@@ -92,12 +92,13 @@ const game = new Game(
     const round = game.session;
     if (ranked.sendable) setSubmit("sending");
     void ranked.finish(state, record).then((outcome) => {
-      if (game.session !== round) return;
-      setSubmit(outcome.kind === "skipped" ? null : outcome);
-      if (outcome.kind === "failed" && outcome.reason === "invalid_credentials") {
+      // ログイン切れは、次の遊びが始まっていても反映する(表示だけは次の遊びのものを消さない)。
+      if (loginExpired(outcome)) {
         account.expire();
         accountView.refresh();
       }
+      if (game.session !== round) return;
+      setSubmit(outcome.kind === "skipped" ? null : outcome);
     });
   },
 );
