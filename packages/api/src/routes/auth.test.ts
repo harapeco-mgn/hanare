@@ -17,7 +17,8 @@ const KEY_B64 = Buffer.from(KEY).toString("base64");
 const FAST = { N: 16, r: 8, p: 1 };
 
 function setup(over: Partial<Parameters<typeof createApp>[0]> = {}) {
-  const db = over.db ?? createMemoryDb();
+  const memory = createMemoryDb();
+  const db = over.db ?? memory;
   const lines: string[] = [];
   const clock = { ms: T0 };
   let n = 0;
@@ -40,7 +41,7 @@ function setup(over: Partial<Parameters<typeof createApp>[0]> = {}) {
     });
   const register = (name = "Hanako", password = PW) => json("/users", { name, password });
   const login = (name: string, password: string) => json("/login", { name, password });
-  return { app, db, lines, clock, json, register, login };
+  return { app, db, memory, lines, clock, json, register, login };
 }
 
 function cookieOf(res: Response): string {
@@ -171,9 +172,9 @@ describe("POST /login", () => {
   });
 
   it("壊れた保存値の行でも 401(例外にしない)", async () => {
-    const { register, login, db } = setup();
+    const { register, login, memory } = setup();
     await register();
-    db.tables.get("hanare-users")!.get("hanako")!["password_hash"] = "garbage";
+    memory.tables.get("hanare-users")!.get("hanako")!["password_hash"] = "garbage";
     expect((await login("Hanako", PW)).status).toBe(401);
   });
 
