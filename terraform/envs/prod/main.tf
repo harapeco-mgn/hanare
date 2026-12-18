@@ -25,4 +25,56 @@ module "frontend" {
   source      = "../../modules/frontend"
   bucket_name = var.bucket_name
   tags        = var.tags
+
+  # /api/* を関数URL へ流す。関数URL のホスト名は apply 後に決まるので、有無は変数で持つ。
+  enable_api        = var.enable_api
+  api_origin_domain = module.api.function_url_domain
+}
+
+module "database" {
+  source              = "../../modules/database"
+  deletion_protection = var.table_deletion_protection
+  tags                = var.tags
+}
+
+# 画面の配信(frontend)と API(api)は、互いの出力を使う(配信の ARN → 関数URL の許可、
+# 関数URL のホスト名 → 配信のオリジン)。リソース単位では循環しない。
+module "api" {
+  source = "../../modules/api"
+
+  table_arns        = module.database.table_arns
+  ranking_index_arn = module.database.ranking_index_arn
+  distribution_arn  = module.frontend.distribution_arn
+
+  session_key_param_name = var.session_key_param_name
+  name_blocklist         = var.name_blocklist
+  reserved_concurrency   = var.reserved_concurrency
+  tags                   = var.tags
+}
+
+# --- 請求の見張り(任意)。メールアドレスを渡したときだけ作る ---
+# AWS Budgets は、最初の 2 つまで無料(アクションなし)。コンソールで先に作った人は、渡さない。
+resource "aws_budgets_budget" "monthly" {
+  count        = var.budget_notification_email != "" ? 1 : 0
+  name         = "hanare-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.budget_limit_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  # 実績が予算の 80%、予測が 100% に届いたら知らせる
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 80
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.budget_notification_email]
+  }
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.budget_notification_email]
+  }
 }
