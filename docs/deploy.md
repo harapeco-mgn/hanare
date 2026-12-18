@@ -339,10 +339,10 @@ terraform plan
 
 ### 署名鍵の登録(人。初回のログインまでに)
 
-SecureString で、値は `openssl rand -base64 32` の出力(32 バイト以上の base64)。名前は `/hanare/prod/session-key`(変えるなら Terraform の `session_key_param_name` も合わせる。Lambda の環境変数 `SESSION_KEY_PARAM` に入る)。値をコマンドの引数に出さない(プロセス一覧やシェルの履歴に残るため)よう、0600 の一時ファイルで渡し、使ったら消す。
+SecureString で、値は `openssl rand -base64 32` の出力(32 バイト以上の base64)。**末尾に改行を入れない**(`tr -d '\n'` で落とす。改行が入るとアプリが不正な鍵として拒否し、ログインと登録が 500 になる)。名前は `/hanare/prod/session-key`(変えるなら Terraform の `session_key_param_name` も合わせる。Lambda の環境変数 `SESSION_KEY_PARAM` に入る)。値をコマンドの引数に出さない(プロセス一覧やシェルの履歴に残るため)よう、0600 の一時ファイルで渡し、使ったら消す。
 
 ```sh
-umask 077; K=$(mktemp); openssl rand -base64 32 > "$K"
+umask 077; K=$(mktemp); openssl rand -base64 32 | tr -d '\n' > "$K"
 aws ssm put-parameter --name /hanare/prod/session-key --type SecureString \
   --value "file://$K" --region <リージョン>
 rm -f "$K"
@@ -450,7 +450,7 @@ curl -i "$(cd terraform/envs/prod && terraform output -raw api_function_url)heal
 差し替えると、**発行済みのログインはすべて無効になる**(全員が入り直す)。反映は Lambda のキャッシュ(5 分)のぶん遅れ、最大 5 分は古い鍵のまま。
 
 ```sh
-umask 077; K=$(mktemp); openssl rand -base64 32 > "$K"
+umask 077; K=$(mktemp); openssl rand -base64 32 | tr -d '\n' > "$K"
 aws ssm put-parameter --name /hanare/prod/session-key --type SecureString --overwrite \
   --value "file://$K" --region <リージョン>
 rm -f "$K"
