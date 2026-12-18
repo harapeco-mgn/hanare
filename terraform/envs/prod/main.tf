@@ -78,3 +78,23 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = [var.budget_notification_email]
   }
 }
+
+# --- GitHub Actions の OIDC ロール(ISSUE #52)。固定費なし ---
+# ワークフローは .github/workflows/(terraform-plan.yml、deploy-api.yml、deploy-web.yml)。
+# ロールの作成・変更は人が terraform apply で行う(CI に apply させない)。
+module "ci" {
+  source = "../../modules/ci"
+
+  github_repository          = var.github_repository
+  deploy_environment         = var.deploy_environment
+  existing_oidc_provider_arn = var.existing_oidc_provider_arn
+  tfstate_bucket_name        = var.tfstate_bucket_name
+
+  function_arn           = module.api.function_arn
+  function_exec_role_arn = module.api.exec_role_arn
+  site_bucket_arn        = module.frontend.bucket_arn
+  distribution_arn       = module.frontend.distribution_arn
+  table_arns             = module.database.table_arns
+
+  tags = var.tags
+}

@@ -4,6 +4,14 @@
 bucket_name = ""
 aws_region  = ""
 
+# 自動デプロイ(GitHub Actions + OIDC)。信頼するリポジトリ(owner/repo)と、tfstate 用バケット名。
+github_repository   = ""
+tfstate_bucket_name = ""
+# アカウントに GitHub の OIDC プロバイダーが既にあるときだけ、その ARN を入れる(空なら作る)
+# existing_oidc_provider_arn = ""
+# デプロイ用ロールを引き受けられる GitHub の Environment 名(ワークフローの environment: と揃える)
+# deploy_environment = "production"
+
 # 表示名に使えない言葉(カンマ区切り)。運営なりすましの名前も入れる。空だと何も弾かない。
 # TF_VAR_name_blocklist 環境変数で渡してもよい。
 name_blocklist = ""

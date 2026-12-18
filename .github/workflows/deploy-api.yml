@@ -1,0 +1,58 @@
+name: deploy-api
+
+# main への反映後に、API のコードを Lambda へ上げる(scripts/deploy-api.sh。決定 #28)。
+# Terraform の apply はしない。AWS の鍵は置かず、OIDC で「この関数のコード更新だけ」のロールを引き受ける。
+# Environment `production`(main のみ・必須レビュワー)の承認を経て動く。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/api/**"
+      - "packages/rules/**"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "tsconfig.base.json"
+      - "scripts/deploy-api.sh"
+      - ".github/workflows/deploy-api.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# 同じ関数に同時に書かない。実行中のデプロイは止めず、順番を待つ
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # 手動実行でも main 以外からは動かさない(Environment 側の「main のみ」と二重にする)。
+    # ロールの変数が未登録の間は動かさない(初回設定の前)
+    if: github.ref == 'refs/heads/main' && vars.AWS_ROLE_DEPLOY_API_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      # 依存のインストール(スクリプトの実行を伴う)は、AWS の権限を取る前に済ませる
+      - run: pnpm install --frozen-lockfile
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_DEPLOY_API_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: hanare-deploy-api
+          role-duration-seconds: 3600
+      - name: API のデプロイ
+        env:
+          FUNCTION_NAME: ${{ vars.API_FUNCTION_NAME }}
+        run: scripts/deploy-api.sh
