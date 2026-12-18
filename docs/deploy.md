@@ -491,11 +491,11 @@ git switch main
 
 `.github/workflows/` の 3 つのワークフローと、`terraform/modules/ci` の IAM ロールで動く。AWS のアクセスキーは作らない・置かない。ワークフローは OIDC で一時的な権限をもらうだけ。固定費はない(OIDC プロバイダーも IAM ロールも無料)。
 
-| ワークフロー         | いつ                                                                                 | 何をする                                                                  | 引き受けるロール               |
-| -------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------ |
-| `terraform-plan.yml` | PR(`terraform/**` の変更。フォークの PR を除く)                                      | `fmt` / `validate`(鍵なし)と `plan`。差分を PR のコメント 1 件に書く      | `hanare-ci-plan`(読み取り専用) |
-| `deploy-api.yml`     | main への反映(`packages/api/**`、`packages/rules/**`、`scripts/deploy-api.sh`)と手動 | `scripts/deploy-api.sh` で Lambda のコードを更新                          | `hanare-ci-deploy-api`         |
-| `deploy-web.yml`     | main への反映(`packages/web/**`、`packages/rules/**`、`scripts/deploy-web.sh`)と手動 | `scripts/deploy-web.sh` で画面を S3 へ上げ、CloudFront のキャッシュを消す | `hanare-ci-deploy-web`         |
+| ワークフロー         | いつ                                                                                                        | 何をする                                                                                   | 引き受けるロール               |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------ |
+| `terraform-plan.yml` | PR(`terraform/**` の変更。フォークの PR を除く)                                                             | `fmt` / `validate`(鍵なし)と `plan`。変更の概要(アドレスと動作)を PR のコメント 1 件に書く | `hanare-ci-plan`(読み取り専用) |
+| `deploy-api.yml`     | main への反映(`packages/api/**`、`packages/rules/**`、`scripts/deploy-api.sh`、依存・tsconfig の更新)と手動 | `scripts/deploy-api.sh` で Lambda のコードを更新                                           | `hanare-ci-deploy-api`         |
+| `deploy-web.yml`     | main への反映(`packages/web/**`、`packages/rules/**`、`scripts/deploy-web.sh`、依存・tsconfig の更新)と手動 | `scripts/deploy-web.sh` で画面を S3 へ上げ、CloudFront のキャッシュを消す                  | `hanare-ci-deploy-web`         |
 
 ### `terraform apply` を CI に任せない理由(設計書からの読み替え)
 
@@ -518,12 +518,24 @@ git switch main
 
 `<owner>/<repo>` は変数 `github_repository`(tfvars)で渡し、データソースでは取らない。
 
-### フォークの PR で動かない仕組み
+### フォークの PR を AWS に触れさせない仕組み
 
 - `pull_request_target` は使わない。
-- `plan` ジョブは `github.event.pull_request.head.repo.full_name == github.repository` のときだけ動く(フォークでは飛ばされる)。`comment` ジョブも、その出力があるときだけ。フォークの PR では GitHub も `id-token` と Secrets を渡さない。
-- `fmt` / `validate` だけはフォークでも動く(AWS にも Secrets にも触れない)。
-- plan のロールは、同じリポジトリの `pull_request` の `sub` だけを受け付ける。
+- 実際に守っているのは、GitHub の挙動とリポジトリの設定。フォークからの PR(承認前)には、GitHub が書き込み用のトークン・秘密・`id-token` を渡さない。リポジトリの設定「Fork pull request workflows」で、外部の共同作業者の承認を必須にし、「書き込みトークンと秘密をフォークの PR に渡さない」状態を保つ(初回設定の手順 4)。
+- `sub`(`repo:<owner>/<repo>:pull_request`)は、フォークの PR を区別しない。`pull_request` の `sub` はベース(このリポジトリ)の名前で作られるため、フォークの PR でも一致しうる。`sub` はフォークを止める仕組みではない。
+- `plan` ジョブの `if`(`head.repo.full_name == github.repository`)は念のための多重防御で、単独の防御ではない。フォーク側の PR は、ワークフローのファイル自体を書き換えて `if` を外せる。上の GitHub の挙動と設定が本体。
+- `fmt` / `validate` は鍵も秘密も使わないので、フォークでも動く。
+- plan ジョブには本番の秘密を渡さず、plan のロールは読み取り専用。仮に悪意ある PR が `external` などのコードを実行するプロバイダーを足しても、手に入るのは読み取りのロールと、秘密のない環境だけ(影響が小さい)。ただし、plan のロールは state を読める(下の「残るリスク」)。
+
+### plan のコメント(変更の概要だけ)
+
+PR のコメントに載せるのは、リソースのアドレスと動作(作成・更新・削除・置き換え)の一覧と件数だけ。値は一切載せない。plan の生の出力と `terraform show -json` の出力は、ファイルにだけ書き、ログにも出さない。
+
+- 概要を作る `jq` の式は `scripts/plan-summary.jq`。`before` / `after` / 変数 / 出力には触れない。
+- 検査: `scripts/plan-summary.test.sh`(サンプルの JSON から、アドレスと件数が出て、値が出ないことを確かめる。`jq` が要る)。
+- 中身を見たいときは、手元で `terraform plan` を実行する。
+- 秘密(`NAME_BLOCKLIST`、`BUDGET_NOTIFICATION_EMAIL`)は CI に渡さない。そのため、CI の plan では `name_blocklist` が空・通知先が空として扱われる。関数の環境変数が `update`、Budgets を Terraform で作っているなら `delete` として概要に出ることがある。これは見かけの差分で、手元(本物の値)の plan では出ない。`name_blocklist` は sensitive なので、手元の plan でも値は伏せられる。ほかの tfvars を既定値から変えている場合も、CI の plan には差分が出る。見間違えないこと。
+- plan が失敗したときは、失敗の出力は載せず、足りない権限の操作名(`s3:GetBucketTagging` など)だけを載せる。
 
 ### 初回設定(人の作業。順番どおり)
 
@@ -535,13 +547,17 @@ AI は `terraform plan`・`apply`・`aws` を実行しない。
    cd terraform/envs/prod
    terraform init -backend-config="bucket=<tfstate 用バケット名>" -backend-config="region=<リージョン>"
    terraform plan
+   terraform apply
    ```
 
    見るもの: 追加されるのが、OIDC プロバイダー(既存を使わないとき)、IAM ロール 3 つと、そのインラインポリシーだけ。既存のリソースが変更・削除されない。`apply` のあと、出力 `ci_plan_role_arn`・`ci_deploy_api_role_arn`・`ci_deploy_web_role_arn` を控える。
 
-2. **GitHub の Environment `production` を作る。** リポジトリの Settings → Environments。
-   - Deployment branches and tags: **Selected branches and tags** にして `main` だけを許可する(必須)。デプロイ用ロールの信頼ポリシーはブランチを見ないので、「main からだけ」はこの設定で守る。
-   - Required reviewers: 承認者(リポジトリの持ち主)を入れる。デプロイのたびに承認が要る。
+2. **GitHub の Environment `production` を作り、次をすべて設定する(必須。済むまで手順 3 のロール ARN の変数を登録しない)。** リポジトリの Settings → Environments。
+   - Deployment branches and tags: **Selected branches and tags** にして `main` だけを許可する。
+   - Required reviewers: 承認者を入れる。
+   - **Prevent self-review**(レビュワーが自分の変更を承認できない)を、設定として確認する。承認者が 1 人で自分の実行を承認するしかない場合は、この設定でデプロイが止まる。その場合の扱い(自分で承認する運用を選ぶか)は人が決め、決めた結果を確認しておく。
+   - デプロイ用ロールの信頼ポリシーは、ブランチを見ない(Environment の `sub` に `ref` が入らない)。「main からだけ」「承認を経る」は、この設定だけが守っている。**設定を忘れると、書き込み権限のある人が任意のブランチから Environment を使うジョブを動かし、デプロイ用ロールを引き受けて、本番の Lambda に任意のコードを載せられる。**
+   - このため、順序を守る: この手順が済む前に、ロール ARN の変数(`AWS_ROLE_DEPLOY_API_ARN`、`AWS_ROLE_DEPLOY_WEB_ARN`)を登録しない。変数が空の間はデプロイのジョブが動かないので、未設定のまま公開されることがない。
 3. **リポジトリの変数(Settings → Secrets and variables → Actions → Variables)を登録する。** 秘密ではないが、リポジトリには書かない。Environment の変数ではなく、**リポジトリの変数**にする(ジョブの `if` が読むため)。
 
    | 名前                         | 値                                          |
@@ -556,21 +572,18 @@ AI は `terraform plan`・`apply`・`aws` を実行しない。
    | `API_FUNCTION_NAME`          | 出力 `api_function_name`(既定 `hanare-api`) |
    | `SITE_URL`                   | `https://<出力 domain_name>`                |
 
-   ロールの ARN の変数が空の間は、該当のジョブは動かない(初回設定の前に PR を出しても赤くならない)。そのかわり、設定を忘れると静かに飛ばされるので、手順 5 で動作を確かめる。
+   ロールの ARN の変数が空の間は、該当のジョブは動かない(初回設定の前に PR を出しても赤くならない)。そのかわり、設定を忘れると静かに飛ばされるので、手順 6 で動作を確かめる。
 
-   Secrets(任意。plan の差分に余計な変更を出さないため):
-   - `NAME_BLOCKLIST`: `name_blocklist` と同じ値。無いと plan が、関数の環境変数が変わるように見せる。
-   - `BUDGET_NOTIFICATION_EMAIL`: Budgets を Terraform で作っているときだけ。無いと plan が、Budgets の削除を示す。
+   **Secrets は登録しない**(`NAME_BLOCKLIST`、`BUDGET_NOTIFICATION_EMAIL` も)。PR で動く plan ジョブに本番の秘密を渡さないため。その結果の見かけの差分は、「plan のコメント(変更の概要だけ)」の節のとおり。
 
-   plan の出力には、この 2 つの値が含まれていたらコメントに載せない検査がある。ほかの tfvars(`reserved_concurrency` など)を既定値から変えている場合、plan にはその差分が出る(CI はそれを知らないため)。見間違えないこと。
-
-4. **ブランチ保護を確かめる。** `main` の必須チェックは `verify` のまま(新しいワークフローは必須にしない)。`main` への直接 push を禁止し、PR 経由だけにする。自動マージ(`automerge.yml`)は、`.github/` と `terraform/` の PR を、保護対象・要相談として対象外にする(変更しない)。
-5. **動作を確かめる。**
-   - `terraform/` に小さな変更(コメントだけ)を入れた PR を出し、`terraform-plan` が緑で、PR に `terraform plan` のコメントが 1 件付くこと。更新(push)してもコメントは増えず、書き換わること。差分なしなら「差分なし」。
+4. **フォークの PR の設定を確かめる(必須)。** Settings → Actions → General → 「Fork pull request workflows from outside collaborators」を、**外部の共同作業者の承認を必須**にする(「Require approval for all outside collaborators」など、いちばん厳しいもの)。さらに「Send write tokens to workflows from fork pull requests」と「Send secrets and variables to workflows from fork pull requests」が**オフ**(書き込みトークンと秘密をフォークの PR に渡さない)であることを確かめる。リポジトリが公開なので、`sub` ではフォークを止められず、この設定が本体になる。
+5. **ブランチ保護を確かめる。** `main` の必須チェックは `verify` のまま(新しいワークフローは必須にしない)。`main` への直接 push を禁止し、PR 経由だけにする。自動マージ(`automerge.yml`)は、`.github/`、`terraform/`、`scripts/deploy-*.sh`、`scripts/plan-summary*` の PR を、保護対象として対象外にする(これらの PR は人が手でマージする)。
+6. **動作を確かめる。**
+   - `terraform/` に小さな変更(コメントだけ)を入れた PR を出し、`terraform-plan` が緑で、PR に `terraform plan` のコメントが 1 件付くこと(中身は変更の概要だけで、値が載っていないこと)。更新(push)してもコメントは増えず、書き換わること。差分なしなら「差分なし」。
    - `packages/api/` か `packages/web/` を変える PR を main に入れ、`deploy-api` / `deploy-web` が承認待ちになり、承認すると完了すること。API は `deploy-api.sh` の表示(版・最終更新・ハンドラ・更新の状態 `Successful`)、画面は `https://<domain_name>/` の更新(キャッシュ削除は数分かかることがある)を見る。
-   - Actions の画面で、ジョブのログにアクセスキー・パスワード・ブロック語が出ていないこと。
-   - フォーク(別アカウント)から PR を出すと、`plan` と `comment` が飛ばされること(できれば)。
-6. 手動の `scripts/deploy-api.sh`・`scripts/deploy-web.sh` は引き続き使える(上の「デプロイ」)。CI が使えないときの代わりと、ロールバック(前のコミットで再実行)に。手動実行(`workflow_dispatch`)も、Actions の画面から `main` を選んで動かせる。
+   - Actions の画面で、ジョブのログにアクセスキー・パスワード・ブロック語が出ていないこと。plan の出力が、ログにも出ていないこと。
+   - フォーク(別アカウント)から PR を出すと、承認待ちになり、承認前は何も動かないこと(できれば)。
+7. 手動の `scripts/deploy-api.sh`・`scripts/deploy-web.sh` は引き続き使える(上の「デプロイ」)。CI が使えないときの代わりと、ロールバック(前のコミットで再実行)に。手動実行(`workflow_dispatch`)も、Actions の画面から `main` を選んで動かせる。
 
 ### 同時実行と変更の検知
 
@@ -584,16 +597,16 @@ AI は `terraform plan`・`apply`・`aws` を実行しない。
 
 ### 権限が足りないとき(切り分け)
 
-- `plan` が `AccessDenied` で止まる: コメントの plan 出力に、足りない操作名(例: `s3:GetBucketTagging`)が出る。`terraform/modules/ci/main.tf` の `data "aws_iam_policy_document" "plan"` の該当のリソースに足す(読み取り系だけ。書き込みは足さない)。ロールの権限は、provider の動作から見積もったもので、実機で通したものではない。provider のバージョンを上げたあとに増えることがある。
+- `plan` が `AccessDenied` で止まる: コメントの「権限が足りない操作」に、足りない操作名(例: `s3:GetBucketTagging`)が出る。`terraform/modules/ci/main.tf` の `data "aws_iam_policy_document" "plan"` の該当のリソースに足す(読み取り系だけ。書き込みは足さない)。ロールの権限は、provider の動作から見積もったもので、実機で通したものではない。provider のバージョンを上げたあとに増えることがある。
 - `Not authorized to perform sts:AssumeRoleWithWebIdentity`: 信頼ポリシーの `sub` と合っていない。plan は PR のジョブ(`repo:<owner>/<repo>:pull_request`)、デプロイは Environment `production` を使うジョブ(`repo:<owner>/<repo>:environment:production`)。`github_repository` の綴り、Environment の名前(`deploy_environment`)、デプロイのジョブが `environment: production` を持つことを確かめる。OIDC プロバイダーが無い・別アカウントのときも同じエラー。
 - デプロイが承認待ちのまま進まない: Environment `production` の Required reviewers の承認が要る。「Deployment branches」が `main` だけでないと、`main` 以外からは Environment に入れずに拒否される。
 - `Credentials could not be loaded` / ロールを引き受けられない: リポジトリの変数が空・綴り違い。`AWS_REGION` と各 `AWS_ROLE_*_ARN`。ワークフローの `permissions` に `id-token: write` があることも。
 - `deploy-api` が `AccessDenied`: `lambda:UpdateFunctionCode` などの対象が関数の ARN 1 つに限られているため、`API_FUNCTION_NAME` が Terraform の関数名と違うと拒否される。
 - `deploy-web` が `AccessDenied`: `WEB_BUCKET`・`CLOUDFRONT_DISTRIBUTION_ID` が Terraform の出力と同じか。
-- plan のコメントに「載せてはいけない語が含まれていた」と出る: 出力にブロック語や通知先のメールアドレスが含まれていた。手元で plan を実行して確かめる(短い語だと、無関係な単語に一致して載せられなくなることもある)。
 
 ### 残るリスク
 
-- plan ロールは tfstate を読む。state には Lambda の環境変数(`NAME_BLOCKLIST` を含む)が平文で入る。このロールを引き受けられるのは、このリポジトリの PR のジョブ(書き込み権限のある人が出す PR)に限られる。書き込み権限は持ち主だけに保つ。
-- デプロイ用ロールの信頼ポリシーは、ブランチを見ない(Environment の `sub` に `ref` が入らないため)。`main` だけという制限は、Environment の Deployment branches の設定に依る。設定を外すと、ほかのブランチからデプロイできてしまう。
+- plan ロールは tfstate を読む。state には Lambda の環境変数(`NAME_BLOCKLIST` を含む)と、通知先のメールが平文で入る。このロールを引き受けられるのは、このリポジトリの PR のジョブ(書き込み権限のある人が出す PR)に限られる。書き込み権限のある人の PR は、ワークフローや Terraform を書き換えて、このロールで state を読める。書き込み権限は持ち主だけに保つ。plan のコメントに値を載せない・plan ジョブに秘密を渡さない対策は、うっかりの漏れを防ぐもので、書き込み権限者の悪意までは防げない。
+- デプロイ用ロールの信頼ポリシーは、ブランチを見ない(Environment の `sub` に `ref` が入らないため)。`main` だけという制限と承認は、Environment の設定(初回設定の手順 2。必須)に依る。設定を外す・忘れると、書き込み権限者が任意のブランチから本番の Lambda に任意のコードを載せられる。`job_workflow_ref` の追加条件は、実機で確かめられないため入れていない。
+- 自動マージは `terraform/` と `scripts/deploy-*.sh` の PR を対象外にする。これらを変える PR は人が手でマージする。
 - デプロイのジョブは、ビルド(依存パッケージのコードを動かす)の間も AWS の一時認証情報を持つ。依存のインストールは認証の前に済ませるが、ビルドは持ったまま動く。ロールを最小にしてあるのは、このため。

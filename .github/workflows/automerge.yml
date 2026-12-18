@@ -5,6 +5,8 @@ name: automerge
 #   - Draft の PR
 #   - PR 本文の「要相談」にチェックが入っている、または「要相談」ラベルがある
 #   - 保護対象のファイル(下の PROTECTED の一覧)を触る PR
+#     一覧: .github/ / .claude/(knowledge/ を除く)/ terraform/ / scripts/deploy-*.sh / scripts/plan-summary* /
+#           CLAUDE.md / docs/design.md / docs/governance.md / packages/rules/src/version.ts / 各種設定ファイル
 # 実際のマージは GitHub が行う。ブランチ保護の必須チェックに `verify` を入れておくこと。
 
 on:
@@ -39,7 +41,7 @@ jobs:
           if printf '%s' "$PR_BODY" | grep -qE '^\s*- \[[xX]\] 要相談'; then hold "PR 本文で『要相談』にチェック"; fi
           case ",$PR_LABELS," in *,要相談,*) hold "『要相談』ラベル" ;; esac
 
-          PROTECTED='^(\.github/|CLAUDE\.md$|docs/design\.md$|docs/governance\.md$|packages/rules/src/version\.ts$|vitest\.config\.ts$|tsconfig\.base\.json$|pnpm-workspace\.yaml$|\.prettierrc$|eslint\.config\.mjs$|scripts/check-harness\.mjs$)'
+          PROTECTED='^(\.github/|CLAUDE\.md$|docs/design\.md$|docs/governance\.md$|packages/rules/src/version\.ts$|vitest\.config\.ts$|tsconfig\.base\.json$|pnpm-workspace\.yaml$|\.prettierrc$|eslint\.config\.mjs$|scripts/check-harness\.mjs$|terraform/|scripts/deploy-[^/]*\.sh$|scripts/plan-summary)'
           FILES=$(gh pr diff "$PR" --repo "$REPO" --name-only)
           # .claude/knowledge/ は /retro の書き込み先なので自動マージの対象にする
           HIT=$(printf '%s\n' "$FILES" | grep -vE '^\.claude/knowledge/' | grep -E "$PROTECTED|^\.claude/" || true)

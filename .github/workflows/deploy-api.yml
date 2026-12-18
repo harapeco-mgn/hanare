@@ -10,6 +10,9 @@ on:
     paths:
       - "packages/api/**"
       - "packages/rules/**"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "tsconfig.base.json"
       - "scripts/deploy-api.sh"
       - ".github/workflows/deploy-api.yml"
   workflow_dispatch:

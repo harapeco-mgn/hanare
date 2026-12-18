@@ -7,7 +7,8 @@ name: terraform-plan
 #   - pull_request_target は使わない。フォークの PR のコードを、秘密や AWS の権限つきで動かさないため。
 #   - plan / comment は同じリポジトリの PR だけ(フォークでは動かない)。fmt / validate は鍵なしなのでフォークでも動く。
 #   - AWS に触れるジョブ(plan)は PR にコメントしない。コメントするジョブ(comment)は AWS に触れない。
-#   - plan の出力は -no-color で長さを制限し、ブロック語が含まれていたら載せない。
+#   - plan のジョブには本番の秘密を渡さない。PR のコメントには変更の概要(アドレスと動作)だけを載せ、値は載せない。
+#   - plan の生の出力と show -json の出力は、ファイルにだけ書いてログにも出さない。
 
 on:
   pull_request:
@@ -82,6 +83,8 @@ jobs:
             -backend-config="bucket=${TFSTATE_BUCKET}" \
             -backend-config="region=${AWS_REGION_FOR_STATE}"
       # ロックは取らない(-lock=false)。ロールに書き込み権限を持たせないため。plan は何も変更しない。
+      # 本番の秘密(ブロック語、通知先のメール)は渡さない。空で plan するので、それらに関わる差分は「変更」として出る
+      # (関数の環境変数の更新、Budgets の削除。docs/deploy.md)。plan の出力はログにも出さずファイルだけに書く。
       - name: terraform plan
         id: plan
         working-directory: terraform/envs/prod
@@ -90,31 +93,22 @@ jobs:
           TF_VAR_tfstate_bucket_name: ${{ vars.TFSTATE_BUCKET }}
           TF_VAR_aws_region: ${{ vars.AWS_REGION }}
           TF_VAR_bucket_name: ${{ vars.WEB_BUCKET }}
-          TF_VAR_name_blocklist: ${{ secrets.NAME_BLOCKLIST }}
-          TF_VAR_budget_notification_email: ${{ secrets.BUDGET_NOTIFICATION_EMAIL }}
         run: |
           set +e
-          terraform plan -input=false -no-color -lock=false -detailed-exitcode > "$RUNNER_TEMP/plan.txt" 2>&1
+          terraform plan -input=false -no-color -lock=false -detailed-exitcode \
+            -out="$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.txt" 2>&1
           code=$?
           set -e
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-      - name: コメントを用意する(長さの制限と、ブロック語の検査)
+      - name: 変更の概要を用意する(リソースのアドレスと動作だけ。値は載せない)
         id: prepare
         env:
           PLAN_EXIT_CODE: ${{ steps.plan.outputs.exit_code }}
-          NAME_BLOCKLIST: ${{ secrets.NAME_BLOCKLIST }}
-          BUDGET_NOTIFICATION_EMAIL: ${{ secrets.BUDGET_NOTIFICATION_EMAIL }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           umask 077
-          plan="$RUNNER_TEMP/plan.txt"
-          words="$RUNNER_TEMP/words.txt"
           body="$RUNNER_TEMP/body.md"
-
-          # 載せてはいけない語: ブロック語(カンマ区切り)と、通知先のメールアドレス
-          { printf '%s' "${NAME_BLOCKLIST:-}" | tr ',' '\n'; printf '%s\n' "${BUDGET_NOTIFICATION_EMAIL:-}"; } \
-            | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' > "$words" || true
 
           case "$PLAN_EXIT_CODE" in
             0) status="差分なし" ;;
@@ -130,21 +124,30 @@ jobs:
             echo
           } > "$body"
 
-          if [ -s "$words" ] && grep -qiFf "$words" "$plan"; then
-            echo "plan の出力に、載せてはいけない語が含まれていたため、表示しません。plan の出力はワークフローのログにも出していません。手元で plan を実行して確認してください。" >> "$body"
-            # 出力ファイルは破棄する(ログには元から出していない)
-            : > "$plan"
-          else
-            {
-              echo "<details><summary>plan の出力(最大 40000 バイト)</summary>"
-              echo
-              echo '`````text'
-              head -c 40000 "$plan"
-              echo
-              echo '`````'
-              echo "</details>"
-            } >> "$body"
-          fi
+          case "$PLAN_EXIT_CODE" in
+            0|2)
+              # show -json の出力はファイルにだけ書く(ログにも出さない)。載せるのは jq で作る概要だけ
+              terraform -chdir=terraform/envs/prod show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.json"
+              jq -r -f scripts/plan-summary.jq "$RUNNER_TEMP/plan.json" >> "$body"
+              {
+                echo
+                echo "変更の中身(値)は載せていません。見るときは手元で \`terraform plan\` を実行してください。"
+                echo "秘密(ブロック語、通知先のメール)は CI に渡していないため、関数の環境変数の更新や Budgets の削除は、その分の見かけの差分のことがあります。"
+              } >> "$body"
+              ;;
+            *)
+              # 失敗の中身は載せない。足りない権限の操作名(例: s3:GetBucketTagging)だけ拾う
+              {
+                echo "plan が失敗しました。詳しくは手元で \`terraform plan\` を実行して確認してください(出力は載せていません)。"
+                ops="$(grep -oE 'perform: [A-Za-z0-9]+:[A-Za-z0-9*]+' "$RUNNER_TEMP/plan.txt" | sed 's/^perform: //' | sort -u || true)"
+                if [ -n "$ops" ]; then
+                  echo
+                  echo "権限が足りない操作:"
+                  printf '%s\n' "$ops" | sed 's/^/- `/;s/$/`/'
+                fi
+              } >> "$body"
+              ;;
+          esac
 
           echo "comment_b64=$(base64 -w0 "$body")" >> "$GITHUB_OUTPUT"
       - name: plan が失敗していたらジョブも失敗にする

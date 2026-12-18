@@ -27,8 +27,11 @@ locals {
 
   # sub(誰が引き受けるか)。
   #   デプロイ: Environment を使うジョブだけ。Environment 側で「main のみ」と必須レビュワーを設定する(docs/deploy.md)。
-  #   plan    : 同じリポジトリの pull_request イベントだけ。フォークの PR は、GitHub がそもそも id-token を渡さず、
-  #             ワークフロー側でも動かさない(二重に塞ぐ)。
+  #   plan    : このリポジトリの pull_request イベントだけ。sub はベースのリポジトリ名で作られるので、フォークの PR でも
+  #             sub は一致しうる。フォークの PR(承認前)を止めているのは、GitHub がそれに id-token と秘密を渡さない挙動と、
+  #             リポジトリの設定「外部の共同作業者の承認を必須」(docs/deploy.md)。ワークフローの if は念のための多重防御。
+  #   デプロイのロールの信頼ポリシーは、ブランチを見ない。「main のみ」は Environment の設定が守る(docs/deploy.md の必須設定)。
+  #   job_workflow_ref などの追加条件は入れていない(下の trust_deploy のコメント)。
   sub_deploy = "repo:${var.github_repository}:environment:${var.deploy_environment}"
   sub_plan   = "repo:${var.github_repository}:pull_request"
 }
@@ -44,6 +47,9 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 # --- 信頼ポリシー(aud と sub の両方を固定) ---
+# job_workflow_ref(例: .github/workflows/deploy-api.yml@refs/heads/main)の条件は足していない。IAM の OIDC の条件キーに
+# 使えるかを、apply も plan もしないこの環境では確かめられず、誤ると本番のデプロイが全部止まるため。API と画面で
+# ロールが別なので、足すなら 2 本のポリシーに分けて StringEquals で完全一致にする。守りは Environment の設定に任せる。
 data "aws_iam_policy_document" "trust_deploy" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -197,6 +203,9 @@ data "aws_iam_policy_document" "plan" {
       "arn:aws:cloudfront::${local.account_id}:origin-access-control/*",
       "arn:aws:cloudfront::${local.account_id}:cache-policy/*",
       "arn:aws:cloudfront::${local.account_id}:origin-request-policy/*",
+      # 管理ポリシー(Managed-CachingOptimized など)は、アカウント ID の代わりに aws が入る
+      "arn:aws:cloudfront::aws:cache-policy/*",
+      "arn:aws:cloudfront::aws:origin-request-policy/*",
     ]
   }
 
