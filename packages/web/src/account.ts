@@ -48,7 +48,7 @@ export class Account {
     return this.#busy;
   }
 
-  async #guard<T>(run: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
+  async #guard<R>(run: () => Promise<R>): Promise<R | { ok: false; message: string }> {
     if (this.#busy) return { ok: false, message: accountTexts.sending };
     this.#busy = true;
     try {

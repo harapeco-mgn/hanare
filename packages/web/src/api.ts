@@ -101,7 +101,7 @@ export function createApiClient(fetchFn: FetchLike, base = "/api"): ApiClient {
       res = await fetchFn(`${base}${path}`, {
         method,
         headers,
-        body: text,
+        ...(text === undefined ? {} : { body: text }),
         credentials: "same-origin",
         cache: "no-store",
       });

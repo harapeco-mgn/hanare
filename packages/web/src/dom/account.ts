@@ -1,6 +1,7 @@
 import { Account } from "../account";
 import { accountTexts } from "../accountTexts";
 import { createApiClient } from "../api";
+import { browserFetch } from "./http";
 
 // アカウント画面の DOM への配線だけ。判断は Account に任せる。
 // 文字は textContent だけで入れる。パスワードと復旧コードは、入力欄と一時の表示にしか置かない
@@ -14,7 +15,7 @@ function el<T extends HTMLElement>(id: string): T {
 }
 
 export function initAccount(): void {
-  const account = new Account(createApiClient((url, init) => fetch(url, init)));
+  const account = new Account(createApiClient(browserFetch));
   const overlay = el("account");
   const heading = el("account-heading");
   const message = el("account-message");

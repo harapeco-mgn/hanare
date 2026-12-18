@@ -55,6 +55,15 @@ describe("ソースの走査", () => {
     expect(sources.map(([p]) => p)).toContain("./best.ts");
   });
 
+  it("sessionStorage・IndexedDB・クッキーの読み書きには触れない(パスワードと復旧コードを残さない)", () => {
+    for (const [path, text] of sources) {
+      expect(withoutComments(text), path).not.toMatch(
+        /sessionStorage|indexedDB|document\s*\.\s*cookie|caches\s*\./,
+      );
+    }
+    expect(sources.map(([p]) => p)).toContain("./dom/account.ts");
+  });
+
   it("dom/ 以外は window・document に触れない", () => {
     for (const [path, text] of sources) {
       if (path.startsWith("./dom/")) continue;
