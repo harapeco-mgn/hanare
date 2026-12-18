@@ -76,7 +76,7 @@ export function createApp(deps: AppDeps = {}): Hono {
     getSigningKey,
     log,
   });
-  mountRankings(app, { db: () => (db ??= createDb()), log });
+  mountRankings(app, { db: () => (db ??= createDb()), nowMs, log });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
 
   return app;

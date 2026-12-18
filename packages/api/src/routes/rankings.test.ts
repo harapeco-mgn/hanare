@@ -12,12 +12,12 @@ import { RANKING_FETCH, RANKING_MAX_AGE_SECONDS, RANKING_SIZE } from "./rankings
 const T0 = 1_800_000_000_000;
 const BOARD = boardName("score_attack", RULE_VERSION);
 
-function setup(wrap: (db: Db) => Db = (d) => d) {
+function setup(wrap: (db: Db) => Db = (d) => d, clock: { now: number } = { now: T0 }) {
   const db = createMemoryDb();
   const lines: string[] = [];
   const app = createApp({
     db: wrap(db),
-    nowMs: () => T0,
+    nowMs: () => clock.now,
     nameBlocklist: [],
     getSigningKey: async () => new Uint8Array(32),
     log: (l) => lines.push(l),
@@ -239,7 +239,7 @@ describe("GET /rankings", () => {
     expect(await bad.json()).toEqual({ error: "internal" });
   });
 
-  it("users の未処理キーが残ったら、部分的な結果を返さず 500", async () => {
+  it("users の未処理キーが残ったら、部分的な結果を返さず 503", async () => {
     const t = setup((db) => ({
       send: (async (c: unknown) => {
         if (c instanceof BatchGetCommand) {
@@ -253,7 +253,29 @@ describe("GET /rankings", () => {
     }));
     await t.addUser("はなこ", "U1");
     await t.addScore("はなこ", "U1", 1, T0);
-    expect((await t.get()).status).toBe(500);
+    const res = await t.get();
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("5");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("容量超過の例外は 503 + Retry-After + no-store、他の例外は 500(name で判定)", async () => {
+    const failWith = (name: string, message: string) =>
+      setup(() => ({
+        send: async () => {
+          const e = new Error(message);
+          e.name = name;
+          throw e;
+        },
+      }));
+    const th = await failWith("ProvisionedThroughputExceededException", "x").get();
+    expect(th.status).toBe(503);
+    expect(th.headers.get("retry-after")).toBe("5");
+    expect(th.headers.get("cache-control")).toBe("no-store");
+    expect(await th.json()).toEqual({ error: "busy" });
+    const other = await failWith("Error", "ProvisionedThroughputExceededException").get();
+    expect(other.status).toBe(500);
+    expect(other.headers.get("retry-after")).toBeNull();
   });
 
   it("ログには件数だけで、名前・user_id は出ない", async () => {
@@ -270,5 +292,82 @@ describe("GET /rankings", () => {
   it("POST は受け付けない", async () => {
     const res = await setup().app.request("/rankings", { method: "POST" });
     expect(res.status).toBe(404);
+  });
+
+  describe("インスタンス内キャッシュ", () => {
+    function counted(clock: { now: number }) {
+      const calls: string[] = [];
+      let fail = false;
+      const t = setup(
+        (db) => ({
+          send: (async (c: unknown) => {
+            calls.push((c as { constructor: { name: string } }).constructor.name);
+            if (fail) throw new Error("boom");
+            return db.send(c as never);
+          }) as Db["send"],
+        }),
+        clock,
+      );
+      return { t, calls, setFail: (v: boolean) => (fail = v) };
+    }
+
+    it("30 秒以内の 2 回目は DB を呼ばず、30 秒後は再取得する", async () => {
+      const clock = { now: T0 };
+      const { t, calls } = counted(clock);
+      await t.addUser("はなこ", "U1");
+      await t.addScore("はなこ", "U1", 1, T0);
+      calls.length = 0;
+      const a = await (await t.get()).json();
+      expect(calls).toEqual(["QueryCommand", "BatchGetCommand"]);
+      clock.now = T0 + RANKING_MAX_AGE_SECONDS * 1000 - 1;
+      expect(await (await t.get()).json()).toEqual(a);
+      expect(calls).toHaveLength(2);
+      clock.now = T0 + RANKING_MAX_AGE_SECONDS * 1000;
+      await t.get();
+      expect(calls).toHaveLength(4);
+    });
+
+    it("失敗はキャッシュされず、次の呼び出しで取り直す", async () => {
+      const clock = { now: T0 };
+      const { t, calls, setFail } = counted(clock);
+      setFail(true);
+      expect((await t.get()).status).toBe(500);
+      setFail(false);
+      expect((await t.get()).status).toBe(200);
+      const n = calls.length;
+      await t.get();
+      expect(calls).toHaveLength(n);
+    });
+
+    it("同時 5 本でも DB 呼び出しは 1 回分", async () => {
+      const clock = { now: T0 };
+      const { t, calls } = counted(clock);
+      await t.addUser("はなこ", "U1");
+      await t.addScore("はなこ", "U1", 1, T0);
+      calls.length = 0;
+      const rs = await Promise.all(Array.from({ length: 5 }, () => t.get()));
+      expect(rs.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+      expect(calls).toEqual(["QueryCommand", "BatchGetCommand"]);
+    });
+
+    it("同時取得が失敗したら全員が失敗し、共有は解除される", async () => {
+      const clock = { now: T0 };
+      const { t, calls, setFail } = counted(clock);
+      setFail(true);
+      const rs = await Promise.all(Array.from({ length: 3 }, () => t.get()));
+      expect(rs.map((r) => r.status)).toEqual([500, 500, 500]);
+      expect(calls).toHaveLength(1);
+      setFail(false);
+      expect((await t.get()).status).toBe(200);
+    });
+
+    it("アプリごとに独立(別のアプリには漏れない)", async () => {
+      const a = setup();
+      const b = setup();
+      await a.addUser("はなこ", "U1");
+      await a.addScore("はなこ", "U1", 1, T0);
+      expect(((await (await a.get()).json()) as Body).entries).toHaveLength(1);
+      expect(((await (await b.get()).json()) as Body).entries).toHaveLength(0);
+    });
   });
 });

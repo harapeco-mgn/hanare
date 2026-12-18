@@ -344,7 +344,10 @@ export async function getListedUsers(
     }),
   );
   if (out.UnprocessedKeys && Object.keys(out.UnprocessedKeys).length > 0) {
-    throw new Error("batch get left unprocessed keys");
+    // 容量超過の症状。呼び出し側が name で見分けて 503 にする(メッセージは見ない)。
+    const err = new Error("batch get left unprocessed keys");
+    err.name = "UnprocessedKeysError";
+    throw err;
   }
   for (const row of out.Responses?.[TABLES.users] ?? []) {
     found.set(String(row["name_key"]), {
