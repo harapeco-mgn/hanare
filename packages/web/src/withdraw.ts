@@ -1,6 +1,14 @@
 import type { Account, WithdrawOutcome } from "./account";
 import { accountTexts } from "./accountTexts";
 
+/**
+ * 失敗のあと、パスワード欄を空にするか。入力し直し(input)とログインし直し(login)では空にする。
+ * 確認画面に残る失敗(503・通信失敗・500)は、同じ値で再送するので残す。
+ */
+export function clearsPasswordAfter(next: "input" | "confirm" | "login"): boolean {
+  return next !== "confirm";
+}
+
 export type WithdrawStage = "idle" | "input" | "confirm";
 
 /**

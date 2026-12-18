@@ -4,7 +4,7 @@ import { accountTexts, allAccountTexts, withdrawBusyMessage } from "./accountTex
 import { createApiClient, sha256Hex, type FetchLike } from "./api";
 import { allPolicyTexts, policySections, policyTexts } from "./policy";
 import { RankedSource } from "./ranked";
-import { WithdrawFlow } from "./withdraw";
+import { clearsPasswordAfter, WithdrawFlow } from "./withdraw";
 
 interface Call {
   url: string;
@@ -270,5 +270,57 @@ describe("プライバシーポリシーの文言", () => {
       for (const word of ["隣", "水", "しずく"]) expect(text, text).not.toContain(word);
     }
     expect(allPolicyTexts().join("\n")).not.toContain("問い合わせ");
+  });
+
+  it("ログ・一時情報・キャッシュ・クッキーの寿命が実態どおりに書かれている", () => {
+    const keep = section(policyTexts.keepHeading);
+    expect(keep).toContain("最長 7 日");
+    expect(keep).toContain("接続元の情報が含まれることがあります");
+    expect(keep).not.toContain("残していません");
+    expect(keep).toContain("ログアウトか退会で失効");
+    const w = section(policyTexts.withdrawHeading);
+    expect(w).toContain("24 時間ほど");
+    expect(w).toContain("最大 1 分ほど");
+    expect(w).toContain("最長 7 日は消えません");
+  });
+});
+
+describe("退会の細かい分岐", () => {
+  it("空のパスワードを直接渡すと、通信せずに入力へ戻す", async () => {
+    const { account, calls } = await setup([noContent]);
+    expect(await account.withdraw("")).toEqual({
+      ok: false,
+      message: accountTexts.passwordRequired,
+      next: "input",
+    });
+    expect(calls).toHaveLength(0);
+    expect(account.user).not.toBeNull();
+  });
+
+  it("400 は入力へ戻す(再送しても同じ失敗になるため)。ログインは外さない", async () => {
+    const { account } = await setup([() => json(400, { error: "invalid_body" })]);
+    const r = await account.withdraw("password1");
+    expect(r).toEqual({ ok: false, message: accountTexts.invalidInput, next: "input" });
+    expect(account.user).not.toBeNull();
+  });
+
+  it("Retry-After の不正値は「少し」、巨大値は 60 秒で丸める", () => {
+    expect(withdrawBusyMessage(Number.NaN)).toContain("少し");
+    expect(withdrawBusyMessage(Number.POSITIVE_INFINITY)).toContain("少し");
+    expect(withdrawBusyMessage(-3)).toContain("1秒ほど");
+    expect(withdrawBusyMessage(999999)).toContain("60秒ほど");
+    expect(withdrawBusyMessage(999999)).not.toContain("999999");
+    expect(withdrawBusyMessage(60)).toContain("60秒ほど");
+    expect(withdrawBusyMessage(2.9)).toContain("2秒ほど");
+  });
+
+  it("429 でも 503 でも通じる文言で、「まだ消している途中」と言い切らない", () => {
+    expect(withdrawBusyMessage(5)).not.toContain("まだ消している途中");
+  });
+
+  it("パスワード欄を空にするのは、入力し直し・ログインし直しのときだけ(再送のときは残す)", () => {
+    expect(clearsPasswordAfter("input")).toBe(true);
+    expect(clearsPasswordAfter("login")).toBe(true);
+    expect(clearsPasswordAfter("confirm")).toBe(false);
   });
 });

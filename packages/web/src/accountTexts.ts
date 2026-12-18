@@ -63,10 +63,12 @@ export const accountTexts = {
   wrongWithdraw:
     "パスワードを確かめて、もう一度お試しください。続けて間違えたときは、しばらくしてからやり直してください",
   withdrawLoggedOut: "ログインが切れています。ログインし直してください",
-  withdrawDone: "退会しました",
   network: "つながりませんでした。通信を確かめて、もう一度お試しください",
   server: "うまくいきませんでした。少し待ってからもう一度お試しください",
 };
+
+/** 画面に出す待ち時間の上限(秒)。サーバーの値が大きくても、これで丸める。 */
+export const WITHDRAW_WAIT_MAX_SEC = 60;
 
 export type FailureContext = "login" | "register" | "recover" | "logout" | "withdraw";
 
@@ -75,8 +77,12 @@ export type FailureContext = "login" | "register" | "recover" | "logout" | "with
  * `Retry-After` が分かれば、その秒数も添える。
  */
 export function withdrawBusyMessage(retryAfterSec: number | null): string {
-  const wait = retryAfterSec === null ? "少し" : `${Math.max(1, retryAfterSec)}秒ほど`;
-  return `まだ消している途中です。${wait}待ってから、もう一度「退会する」を押してください。同じ操作で続きから終わります`;
+  const wait =
+    retryAfterSec === null || !Number.isFinite(retryAfterSec)
+      ? "少し"
+      : `${Math.min(WITHDRAW_WAIT_MAX_SEC, Math.max(1, Math.trunc(retryAfterSec)))}秒ほど`;
+  // 429(混み合い)と 503(途中で止まった)は画面側では区別できないので、どちらでも通じる文言にする。
+  return `いまは進められませんでした。${wait}待ってから、もう一度「退会する」を押してください。途中まで進んでいても、同じ操作で続きから終わります`;
 }
 
 /** 失敗を画面の文言にする。401 は名前の有無やロックを判別させない 1 種類だけ。 */

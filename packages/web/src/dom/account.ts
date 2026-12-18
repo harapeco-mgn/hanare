@@ -2,7 +2,7 @@ import { Account } from "../account";
 import { canClose, trapTarget } from "../accountOverlay";
 import { accountTexts } from "../accountTexts";
 import { policySections, policyTexts } from "../policy";
-import { WithdrawFlow } from "../withdraw";
+import { clearsPasswordAfter, WithdrawFlow } from "../withdraw";
 
 // アカウント画面の DOM への配線だけ。判断は Account に任せる。
 // 文字は textContent だけで入れる。パスワードと復旧コードは、入力欄と一時の表示にしか置かない
@@ -215,6 +215,7 @@ export function initAccount(
       close();
       return;
     }
+    if (clearsPasswordAfter(r.next)) el<HTMLFormElement>("view-withdraw").reset();
     if (r.next === "login") {
       syncOpeners();
       show("login");
@@ -225,6 +226,7 @@ export function initAccount(
   });
   el("withdraw-cancel").addEventListener("click", () => {
     flow.reset();
+    el<HTMLFormElement>("view-withdraw").reset();
     show("user");
   });
   el("confirm-cancel").addEventListener("click", () => {

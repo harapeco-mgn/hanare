@@ -128,6 +128,8 @@ export class Account {
         }
         return { ok: false, message, next: "input" };
       }
+      // 400 は同じ入力を送り直しても同じ失敗になるので、入力へ戻す。
+      if (res.kind === "invalid_input") return { ok: false, message, next: "input" };
       return { ok: false, message, next: "confirm" };
     });
     return "next" in r || r.ok ? r : { ...r, next: "confirm" };
