@@ -257,7 +257,7 @@ VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:
 
 ## API の初回構築(DynamoDB + Lambda + CloudFront の `/api/*`)
 
-`terraform/modules/database`、`terraform/modules/api` と、`modules/frontend` への `/api/*` の追加。コードは Terraform では上げない(決定 #28): Terraform は「何もしない入れ物」の関数を作り、コードの更新はアプリのデプロイ(`scripts/deploy-api.sh`、別 ISSUE #39)で行う。ここでは構築までを書く。`terraform apply`・`aws` は人が実行する。
+`terraform/modules/database`、`terraform/modules/api` と、`modules/frontend` への `/api/*` の追加。コードは Terraform では上げない(決定 #28): Terraform は「何もしない入れ物」の関数を作り、コードの更新はアプリのデプロイ(`scripts/deploy-api.sh`。下の「API のデプロイ」)で行う。ここでは構築までを書く。`terraform apply`・`aws` は人が実行する。
 
 ### 作るもの(固定費なし)
 
@@ -277,7 +277,7 @@ VITE_SITE_URL=https://<domain_name> pnpm --filter @hanare/web build && grep 'og:
 関数URL を OAC で守ると、`POST`/`PUT` の本文を CloudFront は署名に含められない。AWS のドキュメントでは、これらのメソッドで呼ぶクライアントが、本文の SHA-256(16 進)を `x-amz-content-sha256` ヘッダに付けて CloudFront へ送る必要がある。付けないと、Lambda 側の署名検証で失敗する(403 になることがある)。CloudFront は、ビューア(ブラウザ)が付けたこのヘッダをオリジンへそのまま渡すだけで、自分では計算しない。付けるのは画面側(#40・#41)の責務で、付け忘れると本文つきの POST/PUT/PATCH が 403 になる。
 
 - 画面(`packages/web`、#40・#41)は、本文のある `POST`/`PUT`/`PATCH` で `crypto.subtle.digest("SHA-256", body)` を計算して、このヘッダを付ける。
-- 本文のない `DELETE /me` と `POST /logout` にも、念のため空の本文のハッシュ(`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`)を付ける。
+- 本文のない `POST /logout` と `POST /sessions` にも、念のため空の本文のハッシュ(`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`)を付ける。`DELETE /me` は本人確認のパスワードを JSON の本文で送るので、空ではなく、その本文のハッシュを付ける。
 - 構築後に、本文つきの `POST` で確かめる(下の「確認」)。ヘッダなしで失敗し、付けて通ることを見る。通らない場合は、別の方式(たとえば Lambda 側で `AWS_IAM` を使わず、別の共有の秘密を使う方式)を相談する。
 
 ### 人の作業(順番)
@@ -332,6 +332,160 @@ terraform plan
 - 退会は最悪で約 10 秒強。CloudFront の待ち時間(40 秒)は Lambda のタイムアウトより長くしてある。
 - テーブルは削除保護あり(`table_deletion_protection`)。消すときは先に `false` にして `apply` する。PITR(継続バックアップ)は有料なので付けていない。
 - `.terraform.lock.hcl` は上と同じく、人が扱いを決める。
+
+## API のデプロイ(`scripts/deploy-api.sh`)と公開後確認
+
+「API の初回構築」の続き。Terraform が作った「何もしない入れ物」の関数に、コードを上げる。`aws` は人が実行する。AI は実行しない。署名鍵・パスワード・復旧コード・ブロック語は、リポジトリにも ISSUE にも貼らない。
+
+### 署名鍵の登録(人。初回のログインまでに)
+
+SecureString で、値は `openssl rand -base64 32` の出力(32 バイト以上の base64)。**末尾に改行を入れない**(`tr -d '\n'` で落とす。改行が入るとアプリが不正な鍵として拒否し、ログインと登録が 500 になる)。名前は `/hanare/prod/session-key`(変えるなら Terraform の `session_key_param_name` も合わせる。Lambda の環境変数 `SESSION_KEY_PARAM` に入る)。値をコマンドの引数に出さない(プロセス一覧やシェルの履歴に残るため)よう、0600 の一時ファイルで渡し、使ったら消す。
+
+```sh
+umask 077; K=$(mktemp); openssl rand -base64 32 | tr -d '\n' > "$K"
+aws ssm put-parameter --name /hanare/prod/session-key --type SecureString \
+  --value "file://$K" --region <リージョン>
+rm -f "$K"
+```
+
+登録の確認は、値を表示せずに存在だけ見る(`--with-decryption` を付けない)。
+
+```sh
+aws ssm get-parameter --name /hanare/prod/session-key --region <リージョン> --query 'Parameter.[Name,Type,Version]' --output text
+# /hanare/prod/session-key   SecureString   1
+```
+
+### デプロイ
+
+リポジトリのルートで、main の最新を取ってから実行する。`zip` コマンドが要る(無ければスクリプトが止まる)。
+
+```sh
+git switch main && git pull
+scripts/deploy-api.sh --dry-run hanare-api   # 先に宛先とコマンドを確かめる(何も実行しない)
+scripts/deploy-api.sh hanare-api
+```
+
+関数名は Terraform の出力 `api_function_name`(既定 `hanare-api`)。**既定値を持たず、引数(または `FUNCTION_NAME`。引数が優先)が必須**で、未指定・不正(`[A-Za-z0-9_-]` 以外、64 文字超、先頭が `-`)なら何も実行せず非0で終わる。実行前に必ず `宛先: <関数名>` を表示する(前に使った `FUNCTION_NAME` が残っていないか、ここで確かめる。確認の入力は求めない)。やることは次の順:
+
+1. `pnpm --filter @hanare/api build`(esbuild。`packages/api/dist/lambda.mjs` の 1 ファイル)。成果物が無い・空なら `aws` を呼ばず非0。
+2. 成果物 `lambda.mjs` 自体の SHA-256(16 進)と、デプロイするコミット(`git rev-parse --short HEAD`。取れなければ「不明」、未コミットの変更があれば末尾に `-dirty`)を表示する。`shasum` も `sha256sum` も無ければ SHA-256 の表示だけ省く(失敗にはしない)。build の前に古い `lambda.mjs` を消すので、build が失敗・未生成のときに古い成果物が上がることはない(`--dry-run` では消さない)。
+3. `zip -q -j <一時ディレクトリ>/function.zip packages/api/dist/lambda.mjs`(一時ディレクトリは終了時に消える)。サイズを表示し、40MB を超えたら警告、50MB(zip の直接アップロードの上限)を超えたら `aws` を呼ばず非0。
+4. `aws lambda update-function-code --function-name <名> --zip-file fileb://<zip>`(応答には環境変数が含まれるため、`--query LastUpdateStatus` だけ取る)
+5. `aws lambda wait function-updated --function-name <名>`
+6. `aws lambda get-function-configuration --function-name <名>` から、版・最終更新・ハンドラ・ランタイム・更新の状態を表示して確かめる(Lambda の CodeSha256 も出るが、zip 全体のハッシュで、zip にファイルの更新時刻が入るため、内容が同じでも build し直すと変わる。**比較には使わない**)。ハンドラが `lambda.handler` でない、更新の状態が `Successful` でないときは非0。
+
+`--publish` は付けない。関数URL(CloudFront のオリジン)は `$LATEST` を指す構成で、版を発行しても向き先は変わらない。戻すための履歴は「前の成果物で再実行」で足りる。環境変数(`NAME_BLOCKLIST`、`SESSION_KEY_PARAM` など)は Terraform の管轄で、スクリプトは読まず・書かず・表示しない。関数の削除や設定の更新は含めない。
+
+更新の確認: 表示された「最終更新」が今の時刻に近いこと。ハンドラ・状態・最終更新・**`lambda.mjs` の SHA-256**・コミットを控える(ロールバックの確認に使う)。`CodeSha256` は控えても比べない。
+
+#### デプロイを実行する IAM の最小権限
+
+`lambda:UpdateFunctionCode`・`lambda:GetFunctionConfiguration`・`lambda:GetFunction`(`wait function-updated` が使う)を、**関数の ARN 1 つ**(`arn:aws:lambda:<リージョン>:<アカウント>:function:<関数名>`)に限って許可する。ほかは要らない。CI(#52)から呼ぶときも、同じ最小権限を OIDC のロールに付ける。
+
+### 表示名のブロック語の設定と確認(`NAME_BLOCKLIST`)
+
+運営なりすまし(例: `admin`)や使わせたくない言葉は、Terraform の変数 `name_blocklist`(カンマ区切り)で渡す(「API の初回構築」の人の作業の手順 2)。語はリポジトリに置かない。変えたら `terraform apply` し、関数の環境変数に入る(コードの再デプロイは要らない)。空だと何も弾かず、起動時に `name_blocklist_empty` の警告ログが出る。
+
+確認は、ブロック語(自分が設定した語)で登録して 400 `name_not_allowed` になること。下の手順の登録を、その語で 1 回試す。
+
+### 公開後確認(人。AC-2・AC-3)
+
+`<domain_name>` は `terraform output domain_name`。次を順に行う。**テスト用のユーザーは最後に退会で消す**。パスワードと復旧コードは端末の履歴に残さない(下の `read -s` を使う)。
+
+#### (a) ランキング取得(AC-3)
+
+```sh
+curl -i https://<domain_name>/api/rankings
+```
+
+`HTTP/2 200`、本文が `{"board": ..., "entries": [...]}`(まだ誰もいなければ `entries` は空)。`x-cache` ヘッダを見る(最初は `Miss from cloudfront`)。
+
+#### (b) 登録・ログイン・遊ぶ・送信・ランキング・退会
+
+本文のある要求は、**本文の SHA-256(16 進)を `x-amz-content-sha256` に付ける**(CloudFront の OAC が本文を署名に含められないため)。次の関数で付ける。
+
+```sh
+D=https://<domain_name>
+J=$(mktemp)        # クッキーの置き場(終わりに消す)
+post() {           # post <パス> <JSON 本文> [<メソッド>]
+  h=$(printf '%s' "$2" | openssl dgst -sha256 -hex | awk '{print $NF}')
+  printf '%s' "$2" | curl -sS -i -X "${3:-POST}" "$D$1" -b "$J" -c "$J" \
+    -H 'content-type: application/json' -H "x-amz-content-sha256: $h" --data-binary @-
+}
+printf 'パスワード(8 文字以上): '; read -rs PW; echo
+NAME=smoke$$       # 12 文字以内
+```
+
+`curl -i` の出力には `Set-Cookie`(ログインの値)と、登録の応答の `recovery_code` が出る。**テスト用ユーザー専用**の手順で、端末にだけ出る。端末の履歴・画面共有・貼り付けに注意し、終わったら退会で消す。パスワードは本文を標準入力から渡すので、`curl` の引数には出ない。
+
+1. 登録: `post /api/users "{\"name\":\"$NAME\",\"password\":\"$PW\"}"` → 201。本文の `recovery_code` は 1 度しか出ない。控えなくてよい(退会で消す)が、ログに貼らない。
+2. ログイン: `post /api/login "{\"name\":\"$NAME\",\"password\":\"$PW\"}"` → 200 と `Set-Cookie: __Host-session=...; HttpOnly; Secure; SameSite=Lax`(クッキーは `$J` に入る)。500 なら下の「失敗時の切り分け」。
+3. 遊び始め: `post /api/sessions ''`(空の本文。ハッシュは空の本文のもの) → 201 と `session_id`・`seed`。
+4. 結果送信: `post /api/sessions/<session_id>/result "{\"record\":[...]}"` → 200 と `{score, turns}`。`record` は、その `seed` で遊んだ操作の記録(画面が送る本文を、ブラウザの開発者ツールの Network から写すのが手早い。画面側 #40 以降)。不正な記録は 422。
+5. ランキング: `curl -s https://<domain_name>/api/rankings` に自分の名前と点数が出る(キャッシュがあるので最大 30 秒遅れる)。
+6. 退会(本人確認のパスワードを本文で送る): `post /api/me "{\"password\":\"$PW\"}" DELETE` → 204。ランキングから消える(最大 30 秒後)。`rm -f "$J"; unset PW`。
+
+ヘッダなしの確認(1 回だけ): `curl -i -X POST "$D/api/users" -H 'content-type: application/json' --data-binary '{"name":"x","password":"xxxxxxxx"}'` が 403 になること(ヘッダを付けると通る=上の手順 1)。**付けても通らない場合は、別の方式(Lambda 側で `AWS_IAM` を使わず別の共有の秘密を使う方式など)を相談する**。
+
+ブロック語の確認: 手順 1 を、設定したブロック語を `name` にして行うと 400 `{"error":"name_not_allowed"}`(登録されない)。
+
+#### (c) 関数URL を直接叩くと 403(AC-4)
+
+```sh
+curl -i "$(cd terraform/envs/prod && terraform output -raw api_function_url)health"
+```
+
+#### (d) キャッシュの挙動(AC-5)
+
+- `curl -sI https://<domain_name>/api/rankings` を 2 回続けて、2 回目が `x-cache: Hit from cloudfront`(30 秒以内)。
+- `curl -sI https://<domain_name>/api/health` を 2 回。どちらも `Miss from cloudfront`(または `Error from cloudfront`)。それ以外の `/api/*` も同じ。
+
+#### (e) 実測
+
+- 最大長(2000 手)の記録の再生が、Lambda のタイムアウト(30 秒)内に終わること。(b) の手順 4 を、2000 手の記録で `curl -w '%{time_total}\n' -o /dev/null -s ...` で測る(記録は人が用意する。点数は再生で決まる)。CloudWatch Logs の `REPORT` 行の Duration と Max Memory Used も見る(メモリ 512MB に収まるか)。
+- 退会(記録が複数あるユーザー): 記録を 20 件ほど送ってから、(b) の手順 6 で時間を測る。最悪 10 秒強の見込みで、30 秒に収まること。503 `busy` が返ったら `Retry-After` 秒後に同じ要求を再送して続くこと。
+
+#### (f) 署名鍵の差し替え
+
+差し替えると、**発行済みのログインはすべて無効になる**(全員が入り直す)。反映は Lambda のキャッシュ(5 分)のぶん遅れ、最大 5 分は古い鍵のまま。
+
+```sh
+umask 077; K=$(mktemp); openssl rand -base64 32 | tr -d '\n' > "$K"
+aws ssm put-parameter --name /hanare/prod/session-key --type SecureString --overwrite \
+  --value "file://$K" --region <リージョン>
+rm -f "$K"
+```
+
+5 分後に、古いクッキーでの要求が 401 になり、入り直せば通ること。
+
+#### (g) ログの確認
+
+CloudWatch Logs(保存 7 日)の `/aws/lambda/<関数名>` を見る。パスワード・復旧コード・クッキーやトークンの値・署名鍵が出ていないこと(`user_registered`、`login_succeeded` などはユーザー ID だけを出す)。
+
+```sh
+aws logs tail /aws/lambda/<関数名> --since 30m --region <リージョン>
+```
+
+#### (h) ロールバック
+
+関数のコードを前の状態に戻すには、**前に問題がなかった時点のコミットに切り替えて、同じスクリプトを再実行する**(版を発行していないため、`aws` で版を指定して戻す方法は取らない)。
+
+```sh
+git switch --detach <前のコミット>
+scripts/deploy-api.sh hanare-api
+git switch main
+```
+
+戻したら、表示された「`lambda.mjs` の SHA-256」が、前回問題がなかったときに控えたものと同じか見る(esbuild の出力が決定的であることが前提。依存や Node のバージョンが変わっていて一致しないときは、表示された「デプロイするコミット」が戻したいコミットであることと、動作確認(上の (a)・(b))で代える)。`CodeSha256` は比べない。DynamoDB のデータは戻らない(ルールの版 `rule_version` を上げた後は、古い版の記録は古い版でしか再生できないので、ロールバックの前に確かめる)。
+
+#### (i) 失敗時の切り分け
+
+- すべての `/api/*` が 503 `not_deployed`: コードがまだ上がっていない(デプロイが失敗した)。
+- `/login` だけ 500: 署名鍵が読めない。パラメータが無い・名前が違う、または `SESSION_KEY_PARAM` が未設定、実行ロールに `ssm:GetParameter` が無い。ログの `login_key_unavailable` を見る。
+- ログに `name_blocklist_empty` の警告: `name_blocklist` が空。ブロック語は何も効いていない。
+- 本文つきの POST だけ 403: `x-amz-content-sha256` が付いていない、または本文と一致していない。
+- 500 が続く: DynamoDB の容量超過か、予約同時実行(5)の使い切り。ログを見る。
+- `aws lambda wait function-updated` が止まる: 更新が失敗している。`aws lambda get-function-configuration --function-name <名> --query '[LastUpdateStatus,LastUpdateStatusReason]'` を見る。
 
 ## 後続(別の ISSUE)
 
