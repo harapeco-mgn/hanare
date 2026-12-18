@@ -177,12 +177,19 @@ describe("ソースの走査(共有)", () => {
     for (const [path, text] of sources) expect(text, path).not.toContain("cloudfront.net");
   });
 
-  it("通信は開く操作だけ(fetch・XMLHttpRequest・sendBeacon・画像)", () => {
+  it("通信は開く操作と、API の呼び出しだけ(XMLHttpRequest・sendBeacon・画像などは使わない)", () => {
     for (const [path, text] of sources) {
       expect(strip(text), path).not.toMatch(
-        /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+Image\s*\(|WebSocket|EventSource/,
+        /XMLHttpRequest|sendBeacon|new\s+Image\s*\(|WebSocket|EventSource/,
       );
     }
+  });
+
+  it("fetch を呼ぶのは dom/http.ts だけ(クライアントには差し替え可能な形で渡す)", () => {
+    const users = sources
+      .filter(([, text]) => /\bfetch\s*\(/.test(strip(text)))
+      .map(([path]) => path);
+    expect(users).toEqual(["./dom/http.ts"]);
   });
 
   it("クリックの処理に待ちを挟まない", () => {

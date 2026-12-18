@@ -1,0 +1,216 @@
+import { Account } from "../account";
+import { canClose, trapTarget } from "../accountOverlay";
+import { accountTexts } from "../accountTexts";
+import { createApiClient } from "../api";
+import { browserFetch } from "./http";
+
+// アカウント画面の DOM への配線だけ。判断は Account に任せる。
+// 文字は textContent だけで入れる。パスワードと復旧コードは、入力欄と一時の表示にしか置かない
+// (console にも localStorage などにも書かない)。ログイン状態はメモリだけで持つ。
+type View = "login" | "register" | "recover" | "code" | "user";
+
+function el<T extends HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (found === null) throw new Error(`要素がありません: ${id}`);
+  return found as T;
+}
+
+export function initAccount(): void {
+  const account = new Account(createApiClient(browserFetch));
+  const overlay = el("account");
+  const heading = el("account-heading");
+  const message = el("account-message");
+  const codeValue = el("code-value");
+  const codeNote = el("code-note");
+  const views = [...overlay.querySelectorAll<HTMLElement>("[data-view]")];
+  const forms = views.filter((v): v is HTMLFormElement => v instanceof HTMLFormElement);
+  const openers = [...document.querySelectorAll<HTMLButtonElement>(".account-open")];
+  const t: Record<string, unknown> = accountTexts;
+  for (const node of overlay.querySelectorAll<HTMLElement>("[data-text]")) {
+    const value = t[node.dataset["text"] ?? ""];
+    if (typeof value === "string") node.textContent = value;
+  }
+  const closeButton = el<HTMLButtonElement>("account-close");
+  let opener: HTMLElement | null = null;
+  let current: View = "login";
+
+  function say(text: string): void {
+    message.textContent = text;
+  }
+
+  function show(view: View): void {
+    say("");
+    current = view;
+    for (const v of views) v.hidden = v.dataset["view"] !== view;
+    const user = account.user;
+    heading.textContent =
+      view === "login"
+        ? accountTexts.loginTitle
+        : view === "register"
+          ? accountTexts.registerTitle
+          : view === "recover"
+            ? accountTexts.recoverTitle
+            : view === "code"
+              ? accountTexts.codeTitle
+              : accountTexts.userTitle(user?.displayName ?? "");
+    closeButton.hidden = view === "code";
+    const first = overlay.querySelector<HTMLElement>(
+      `[data-view="${view}"] input, [data-view="${view}"] button`,
+    );
+    first?.focus();
+  }
+
+  function syncOpeners(): void {
+    const user = account.user;
+    for (const b of openers) {
+      b.textContent =
+        user === null ? accountTexts.open : accountTexts.openLoggedIn(user.displayName);
+    }
+  }
+
+  /** 通信中は閉じるボタンを押せなくする。 */
+  function syncClose(): void {
+    closeButton.disabled = account.busy;
+  }
+
+  function open(): void {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    overlay.hidden = false;
+    show(account.user === null ? "login" : "user");
+  }
+
+  /** 利用者の操作(閉じるボタン・Esc)で閉じる。通信中と復旧コードの表示中は無視する。 */
+  function requestClose(): void {
+    if (canClose({ busy: account.busy, view: current })) close();
+  }
+
+  function close(): void {
+    // 入力欄と復旧コードの表示を空にしてから閉じる。
+    for (const f of forms) f.reset();
+    codeValue.textContent = "";
+    say("");
+    overlay.hidden = true;
+    opener?.focus();
+  }
+
+  function showCode(code: string, note: string): void {
+    // 防御: 覆いが閉じていても、コードは再表示できないので、開き直して必ず見せる。
+    if (overlay.hidden) {
+      opener = null;
+      overlay.hidden = false;
+    }
+    codeValue.textContent = code;
+    codeNote.textContent = note;
+    show("code");
+  }
+
+  /** 送信ボタンを通信中だけ止める(二重送信は Account も断る)。 */
+  async function submit<T extends { ok: boolean }>(
+    form: HTMLFormElement,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const buttons = [...form.querySelectorAll<HTMLButtonElement>("button")];
+    for (const b of buttons) b.disabled = true;
+    say(accountTexts.sending);
+    const pending = run();
+    syncClose();
+    try {
+      return await pending;
+    } finally {
+      for (const b of buttons) b.disabled = false;
+      syncClose();
+    }
+  }
+
+  const input = (id: string): string => el<HTMLInputElement>(id).value;
+
+  el<HTMLFormElement>("view-login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
+    const r = await submit(form, () => account.login(input("login-name"), input("login-password")));
+    if (!r.ok) return say(r.message);
+    form.reset();
+    syncOpeners();
+    close();
+  });
+
+  el<HTMLFormElement>("view-register").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
+    const r = await submit(form, () =>
+      account.register(input("register-name"), input("register-password")),
+    );
+    if (!r.ok) return say(r.message);
+    form.reset();
+    syncOpeners();
+    showCode(r.recoveryCode, accountTexts.codeNote);
+    if (!r.loggedIn) say(accountTexts.registeredLoginFailed);
+  });
+
+  el<HTMLFormElement>("view-recover").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
+    const r = await submit(form, () =>
+      account.recover(input("recover-name"), input("recover-code"), input("recover-password")),
+    );
+    if (!r.ok) return say(r.message);
+    form.reset();
+    syncOpeners();
+    showCode(r.recoveryCode, accountTexts.codeNoteRecovered);
+    say(accountTexts.recovered);
+  });
+
+  el("logout").addEventListener("click", async () => {
+    const button = el<HTMLButtonElement>("logout");
+    button.disabled = true;
+    const pending = account.logout();
+    syncClose();
+    const r = await pending;
+    button.disabled = false;
+    syncClose();
+    if (!r.ok) return say(r.message);
+    syncOpeners();
+    close();
+  });
+
+  el("code-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(codeValue.textContent ?? "");
+      say(accountTexts.copied);
+    } catch {
+      say(accountTexts.copyFailed);
+    }
+  });
+  el("code-done").addEventListener("click", () => {
+    codeValue.textContent = "";
+    if (account.user !== null) close();
+    else show("login");
+  });
+  for (const b of overlay.querySelectorAll<HTMLElement>("[data-go]")) {
+    b.addEventListener("click", () => show(b.dataset["go"] as View));
+  }
+  closeButton.addEventListener("click", requestClose);
+  // 覆いの外にフォーカスが出ても効くよう、キーは document で受ける。
+  document.addEventListener("keydown", (e) => {
+    if (overlay.hidden) return;
+    if (e.key === "Escape") {
+      requestClose();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const focusable = [
+      ...overlay.querySelectorAll<HTMLElement>("input, button, a[href], [tabindex]"),
+    ].filter((n) => !n.closest("[hidden]") && !(n instanceof HTMLButtonElement && n.disabled));
+    const target = trapTarget(
+      focusable.indexOf(document.activeElement as HTMLElement),
+      focusable.length,
+      e.shiftKey,
+    );
+    if (target !== null) {
+      e.preventDefault();
+      focusable[target]?.focus();
+    }
+  });
+  for (const b of openers) b.addEventListener("click", open);
+  syncOpeners();
+}
