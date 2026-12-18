@@ -14,11 +14,13 @@ import { MuteKeeper, muteButtonView } from "../mute";
 import { Account } from "../account";
 import { createApiClient } from "../api";
 import { RankedSource, loginExpired, submitNote, type SubmitOutcome } from "../ranked";
+import { RankingBoard } from "../ranking";
 import { initAccount } from "./account";
 import { createBgm } from "./audio";
 import { canvasPainter } from "./canvasPainter";
 import { wallClockMs } from "./clock";
 import { browserFetch } from "./http";
+import { initRanking } from "./ranking";
 import { browserStorage } from "./storage";
 
 // DOM への配線だけ。判断はすべて、DOM に触れない純粋なモジュールに任せる。
@@ -273,6 +275,7 @@ const accountView = initAccount(account, () => {
   if (account.user === null) ranked.drop();
   else void ranked.prefetch();
 });
+initRanking(new RankingBoard(client, wallClockMs), account);
 addEventListener("resize", resize);
 resize();
 requestAnimationFrame(frame);
