@@ -1,8 +1,6 @@
 import { Account } from "../account";
 import { canClose, trapTarget } from "../accountOverlay";
 import { accountTexts } from "../accountTexts";
-import { createApiClient } from "../api";
-import { browserFetch } from "./http";
 
 // アカウント画面の DOM への配線だけ。判断は Account に任せる。
 // 文字は textContent だけで入れる。パスワードと復旧コードは、入力欄と一時の表示にしか置かない
@@ -15,8 +13,14 @@ function el<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
-export function initAccount(): void {
-  const account = new Account(createApiClient(browserFetch));
+/**
+ * `account` は main が作って渡す(結果の送信も同じログイン状態を見る)。
+ * ログイン状態が変わるたびに `onChange` を呼ぶ。返す `refresh` は、外から状態を変えたとき(ログインが切れていたとき)に表示を直す。
+ */
+export function initAccount(
+  account: Account,
+  onChange: () => void = () => {},
+): { refresh(): void } {
   const overlay = el("account");
   const heading = el("account-heading");
   const message = el("account-message");
@@ -66,6 +70,7 @@ export function initAccount(): void {
       b.textContent =
         user === null ? accountTexts.open : accountTexts.openLoggedIn(user.displayName);
     }
+    onChange();
   }
 
   /** 通信中は閉じるボタンを押せなくする。 */
@@ -213,4 +218,5 @@ export function initAccount(): void {
   });
   for (const b of openers) b.addEventListener("click", open);
   syncOpeners();
+  return { refresh: syncOpeners };
 }

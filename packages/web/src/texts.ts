@@ -27,6 +27,13 @@ export const texts = {
   soundOn: "音あり",
   soundOff: "音なし",
   soundLabel: "音を止める",
+  /** 結果画面の、記録の送信の様子(目立たせない小さな一行)。 */
+  submitSending: "記録を送っています",
+  submitDone: "記録を送りました",
+  submitConflict: "記録を送れませんでした。もう一度遊んでみてください",
+  submitLoggedOut: "ログインが切れています。ログインし直すと、次の遊びから記録を送れます",
+  submitNetwork: "記録を送れませんでした。通信を確かめてください",
+  submitFailed: "記録を送れませんでした",
 };
 
 /** テストが全文字列を集めるための一覧(関数は代表の数で呼ぶ)。 */

@@ -87,6 +87,11 @@ export class Account {
     });
   }
 
+  /** サーバーから「ログインしていない」と返されたとき、画面側のログイン状態も外す(クッキーが切れている)。 */
+  expire(): void {
+    this.#user = null;
+  }
+
   /** 失敗(通信できなかった等)のときは、クッキーが残っているかもしれないので、ログイン中のままにする。 */
   logout(): Promise<Outcome> {
     return this.#guard(async () => {
