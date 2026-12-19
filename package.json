@@ -15,7 +15,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "check:harness": "node scripts/check-harness.mjs",
-    "balance": "pnpm --filter @hanare/rules --if-present balance"
+    "balance": "node scripts/balance.mjs"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^5.1.2",
