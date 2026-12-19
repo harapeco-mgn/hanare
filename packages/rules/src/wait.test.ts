@@ -287,10 +287,10 @@ describe("受付の人と先読み", () => {
   });
 
   it("待たせるを使わなければ、案内した人数とターンは等しい(7/8、19/20 の境界も)", () => {
-    // 種 1 の 18〜23 人目: elder elder worker scroll hanami student
+    // 種 1 の 18〜23 人目(ルール版 2): phone elder worker hanami hanami student
     expect(visitorAt(1, 19)).toEqual({ kind: "elder" });
     expect(visitorAt(1, 20)).toEqual({ kind: "worker" });
-    expect(visitorAt(1, 21)).toEqual({ kind: "scroll" });
+    expect(visitorAt(1, 21)).toEqual({ kind: "hanami" });
     const s = { ...createInitialState(1), guided: 19, turn: 19 };
     expect(ok(step({ ...s, reception: visitorAt(1, 19) }, 0)).reception).toEqual({
       kind: "worker",

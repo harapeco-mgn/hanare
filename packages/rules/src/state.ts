@@ -10,9 +10,9 @@ import {
 
 /** 難しさの段階。VISITOR_KINDS と同じ並びで、種類ごとの重みを持つ。 */
 const PHASES: readonly { readonly until: number; readonly weights: readonly number[] }[] = [
-  { until: 8, weights: [3, 4, 1, 0, 0, 0] }, // 序盤: ターン 0〜7
-  { until: 20, weights: [2, 3, 2, 2, 1, 2] }, // 中盤: ターン 8〜19
-  { until: Infinity, weights: [2, 3, 2, 2, 2, 3] }, // 終盤: ターン 20 以上
+  { until: 8, weights: [3, 4, 1, 0, 0, 0, 0] }, // 序盤: ターン 0〜7(気を遣う人は出ない)
+  { until: 20, weights: [2, 3, 2, 2, 1, 2, 1] }, // 中盤: ターン 8〜19
+  { until: Infinity, weights: [2, 3, 2, 2, 2, 3, 1] }, // 終盤: ターン 20 以上
 ];
 
 /**

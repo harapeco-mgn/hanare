@@ -42,8 +42,16 @@ const phone: Occupant = { kind: "phone", turnsLeft: null };
 const scroll: Occupant = { kind: "scroll", turnsLeft: null };
 
 describe("来訪者の型", () => {
-  it("6種で、帰り方の数値は直書きの値と一致する", () => {
-    expect([...VISITOR_KINDS]).toEqual(["student", "worker", "elder", "phone", "scroll", "hanami"]);
+  it("7種で、帰り方の数値は直書きの値と一致する", () => {
+    expect([...VISITOR_KINDS]).toEqual([
+      "student",
+      "worker",
+      "elder",
+      "phone",
+      "scroll",
+      "hanami",
+      "careful",
+    ]);
     expect(VISITOR_TURNS).toEqual({
       student: 1,
       worker: 3,
@@ -51,6 +59,7 @@ describe("来訪者の型", () => {
       phone: null,
       scroll: null,
       hanami: 4,
+      careful: 3,
     });
     expect(VISITOR_CHANCE).toEqual({
       student: null,
@@ -59,6 +68,7 @@ describe("来訪者の型", () => {
       phone: 0.35,
       scroll: 0.2,
       hanami: null,
+      careful: null,
     });
   });
 

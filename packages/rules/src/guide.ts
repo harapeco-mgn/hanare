@@ -42,9 +42,17 @@ function classify(
   return { immediate, chance };
 }
 
+/** 区画 slot の 2 つ先(左右)に、案内した瞬間の占有で人がいるか。温室は並びに入れない。 */
+function hasPersonTwoAway(occupancy: Occupancy, place: number, slot: number): boolean {
+  return neighborsOf(slot, 2).some((n) => n === place || occupancy[n] !== null);
+}
+
 /**
  * 案内した人以外の全員を1ターン進める。残りターン型は1減らして 0 になれば空け、
  * 確率型は rand(種, 案内前のターン, 1000 + 番号) が確率より小さければ空ける。
+ * 気を遣う人は、残りが 2 以上で、2 つ先に人がいる(案内した先も含む。減らす前の占有で見る)とき、
+ * まだ遅れていなければ、そのターンは減らさず遅れ済みの印を付ける(遅れは 1 人 1 回まで)。
+ * 印が付いたあとは、2 つ先に人がいても普通に減らす。残りが 1 の人は、あと1の保証のため、必ず帰る。
  */
 export function ageOccupancy(
   occupancy: Occupancy,
@@ -60,7 +68,12 @@ export function ageOccupancy(
         ? null
         : { kind: o.kind, turnsLeft: null };
     }
-    return o.turnsLeft <= 1 ? null : { kind: o.kind, turnsLeft: o.turnsLeft - 1 };
+    if (o.turnsLeft <= 1) return null;
+    if (o.kind === "careful" && o.delayed !== true && hasPersonTwoAway(occupancy, place, i)) {
+      return { kind: o.kind, turnsLeft: o.turnsLeft, delayed: true };
+    }
+    const next = { kind: o.kind, turnsLeft: o.turnsLeft - 1 };
+    return o.delayed === true ? { ...next, delayed: true } : next;
   });
 }
 

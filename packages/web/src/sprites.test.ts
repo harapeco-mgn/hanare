@@ -40,20 +40,30 @@ describe("ドット絵", () => {
     expect(s.pixels.some((p) => p !== 0)).toBe(true);
   });
 
-  it("人は32×32(横向き6種と正面6種)", () => {
+  it("人は32×32(横向き7種と正面7種)", () => {
     for (const k of VISITOR_KINDS) {
       expect([sprites.side[k].width, sprites.side[k].height]).toEqual([32, 32]);
       expect([sprites.front[k].width, sprites.front[k].height]).toEqual([32, 32]);
     }
   });
 
-  it("来訪者6種の横向きの姿は、互いにピクセルが違う", () => {
-    for (let i = 0; i < 6; i++) {
-      for (let j = i + 1; j < 6; j++) {
+  it("来訪者7種の横向きの姿は、互いにピクセルが違う", () => {
+    for (let i = 0; i < VISITOR_KINDS.length; i++) {
+      for (let j = i + 1; j < VISITOR_KINDS.length; j++) {
         const a = sprites.side[VISITOR_KINDS[i] as (typeof VISITOR_KINDS)[number]];
         const b = sprites.side[VISITOR_KINDS[j] as (typeof VISITOR_KINDS)[number]];
         expect(a.pixels).not.toEqual(b.pixels);
       }
+    }
+  });
+
+  it("気を遣う人の色は、ほかの来訪者がすでに使っている色だけ(パレットを増やさない)", () => {
+    const others = new Set(
+      VISITOR_KINDS.filter((k) => k !== "careful").flatMap((k) => sprites.side[k].palette),
+    );
+    for (const color of sprites.side.careful.palette) expect(others).toContain(color);
+    for (const s of [...sprites.leave.careful, sprites.front.careful, ...sprites.walk.careful]) {
+      expect(s.palette.slice(0, 13)).toEqual(sprites.side.careful.palette);
     }
   });
 
@@ -87,8 +97,8 @@ const lowestRow = (s: Sprite): number => {
 const FOOT_ROWS = (s: Sprite): number[] => s.pixels.slice(28 * 32, 29 * 32);
 
 describe("歩きと肩をすくめた姿", () => {
-  it("来訪者6種ぶん、右向き32×32の歩き2コマと、肩をすくめた1コマがある", () => {
-    expect(VISITOR_KINDS).toHaveLength(6);
+  it("来訪者7種ぶん、右向き32×32の歩き2コマと、肩をすくめた1コマがある", () => {
+    expect(VISITOR_KINDS).toHaveLength(7);
     for (const k of VISITOR_KINDS) {
       expect(sprites.walk[k]).toHaveLength(2);
       for (const s of [...sprites.walk[k], sprites.shrug[k]]) {
@@ -139,7 +149,7 @@ const bouquetPixels = (s: Sprite): { x: number; y: number }[] =>
 const topRow = (s: Sprite): number => Math.floor(s.pixels.findIndex((p) => p !== 0) / 32);
 
 describe("花束を抱えて帰る姿", () => {
-  it("来訪者6種ぶん、32×32の2コマがあり、パレットは横向きと同じ並びで末尾に花束の色が足される", () => {
+  it("来訪者7種ぶん、32×32の2コマがあり、パレットは横向きと同じ並びで末尾に花束の色が足される", () => {
     for (const k of VISITOR_KINDS) {
       expect(sprites.leave[k]).toHaveLength(2);
       for (const s of sprites.leave[k]) {
@@ -201,7 +211,7 @@ describe("花束を抱えて帰る姿", () => {
     const keys = VISITOR_KINDS.map((k) =>
       JSON.stringify([sprites.leave[k][0].pixels, sprites.leave[k][0].palette]),
     );
-    expect(new Set(keys).size).toBe(6);
+    expect(new Set(keys).size).toBe(VISITOR_KINDS.length);
   });
 });
 
