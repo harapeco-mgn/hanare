@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isBluish, isPurplishGray } from "./color";
 import type { Painter, Point } from "./painter";
 import { renderField, renderHud, renderScene } from "./scene";
 import { Session } from "./session";
@@ -73,6 +74,19 @@ describe("暗転の描画", () => {
       expect(Number(m?.[1])).toBeGreaterThanOrEqual(Number(m?.[3]));
     }
     expect([...colors]).toEqual(["rgba(30, 22, 30, 0.6)"]);
+  });
+});
+
+describe("暗転の色の判定(AC-5)", () => {
+  it("どの濃さでも、紫がかった灰色で、青系ではない", () => {
+    const view = buildView(new Session(3), 0.5);
+    for (const darkness of [0.05, 0.3, 0.6]) {
+      const r = recorder();
+      renderScene(r.painter, view, darkness);
+      const color = r.polygons[r.polygons.length - 1]?.color ?? "";
+      expect(isBluish(color)).toBe(false);
+      expect(isPurplishGray(color)).toBe(true);
+    }
   });
 });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { upcoming } from "@hanare/rules";
 import type { Painter, Point, TextStyle } from "./painter";
 import type { Figure } from "./people";
+import { EMPHASIS_COLOR, bubbleLook } from "./emphasis";
 import { Game } from "./progress";
 import { renderHud, renderScene, type SceneFx } from "./scene";
 import { Session } from "./session";
@@ -420,5 +421,94 @@ describe("吹き出しのポップと区画のずれ", () => {
     // 隣の区画は動かない
     expect(moved.calls.some((c) => c.t === "polygon" && c.points[0]?.x === 40)).toBe(true);
     expect(moved.calls.some((c) => c.t === "polygon" && c.points[0]?.x === 41)).toBe(false);
+  });
+});
+
+describe("振り向きの強調", () => {
+  function turned(): Session {
+    const s = new Session(
+      seedWhere(
+        (x) => x.state.reception.kind === "elder" && upcoming(x.state)[0]?.kind === "elder",
+      ),
+    );
+    s.place(3);
+    s.place(4);
+    return s;
+  }
+  const colorsOf = (calls: Call[]): string[] =>
+    calls.flatMap((c) => (c.t === "polygon" ? [c.color] : []));
+
+  it("強調を渡さないときは、元の絵のまま(縁の色が出ない)", () => {
+    const r = recorder();
+    renderScene(r.painter, buildView(turned(), 1));
+    expect(colorsOf(r.calls)).not.toContain(EMPHASIS_COLOR);
+  });
+
+  it("look を省いたときの描画呼び出し列は、fx を渡さないときと完全に一致し、元の吹き出しを使う", () => {
+    const omitted = recorder();
+    renderScene(omitted.painter, buildView(turned(), 1), 0);
+    const explicit = recorder();
+    renderScene(explicit.painter, buildView(turned(), 1), 0, {});
+    expect(explicit.calls).toEqual(omitted.calls);
+    expect(omitted.calls.some((c) => c.t === "sprite" && c.sprite === sprites.bubble)).toBe(true);
+    expect(omitted.calls.some((c) => c.t === "sprite" && c.sprite === sprites.bubbleBase)).toBe(
+      false,
+    );
+  });
+
+  it("強調があると、縁を吹き出しの土台より先に塗り、点を同じ色で太く描く", () => {
+    const r = recorder();
+    renderScene(r.painter, buildView(turned(), 1), 0, { look: bubbleLook(0, true) });
+    const base = r.calls.findIndex((c) => c.t === "sprite" && c.sprite === sprites.bubbleBase);
+    const outline = r.calls.flatMap((c, i) =>
+      c.t === "polygon" && c.color === EMPHASIS_COLOR ? [i] : [],
+    );
+    expect(base).toBeGreaterThan(-1);
+    // 縁5つ + 点3つ
+    expect(outline).toHaveLength(8);
+    expect(outline.slice(0, 5).every((i) => i < base)).toBe(true);
+    expect(outline.slice(5).every((i) => i > base)).toBe(true);
+    const dots = outline.slice(5).map((i) => r.calls[i]);
+    for (const d of dots) {
+      if (d?.t !== "polygon") throw new Error();
+      expect((d.points[1]?.x ?? 0) - (d.points[0]?.x ?? 0)).toBe(3);
+    }
+    expect(r.calls.some((c) => c.t === "sprite" && c.sprite === sprites.bubble)).toBe(false);
+  });
+
+  it("縁の広がりは、太さのぶん吹き出しの外へ出る(脈動で1ドット広がる)", () => {
+    const left = (outline: number): number => {
+      const r = recorder();
+      renderScene(r.painter, buildView(turned(), 1), 0, {
+        look: { color: EMPHASIS_COLOR, outline, dotSize: 3 },
+      });
+      const xs = r.calls.flatMap((c) =>
+        c.t === "polygon" && c.color === EMPHASIS_COLOR ? c.points.map((p) => p.x) : [],
+      );
+      return Math.min(...xs);
+    };
+    expect(left(2)).toBe(left(3) + 1);
+  });
+
+  it("点が途中のときも、新しい点だけが大きくなる", () => {
+    const r = recorder();
+    renderScene(r.painter, buildView(turned(), 1), 0, {
+      bubble: { dots: 2, scale: 1.5 },
+      look: { color: EMPHASIS_COLOR, outline: 2, dotSize: 3 },
+    });
+    const dots = r.calls
+      .filter((c) => c.t === "polygon" && c.color === EMPHASIS_COLOR)
+      .slice(5)
+      .map((c) => (c.t === "polygon" ? (c.points[1]?.x ?? 0) - (c.points[0]?.x ?? 0) : 0));
+    expect(dots).toEqual([3, 5]);
+  });
+
+  it("振り向いた区画がないときは、強調を渡しても何も足さない", () => {
+    const a = recorder();
+    const b = recorder();
+    const s = new Session(5);
+    renderScene(a.painter, buildView(s, 1));
+    renderScene(b.painter, buildView(s, 1), 0, { look: bubbleLook(0, false) });
+    expect(b.calls).toEqual(a.calls);
   });
 });
