@@ -29,6 +29,8 @@ const LOOKS: Readonly<Record<VisitorKind, Look>> = {
   phone: { coat: "#5fae55", hair: "#5a3d2b", accent: "#3c4a5a" },
   scroll: { coat: "#b5524a", hair: "#2b2a35", accent: "#9fd4ff" },
   hanami: { coat: "#7a5aa8", hair: "#5a3d2b", accent: "#e86a8a" },
+  // 色は既存の人の色だけで組む(パレットを増やさない)。形で見分ける。
+  careful: { coat: "#4a7ab8", hair: "#5a3d2b", accent: "#3c4a5a" },
 };
 
 function paletteOf(kind: VisitorKind): (string | null)[] {
@@ -136,6 +138,10 @@ function side(kind: VisitorKind, legs: Legs = "stand"): Sprite {
       c.rect(fx + 2, fy - 19, 2, 1, PINK); // ほほ
       c.rect(fx - 2, fy - 26, 2, 2, ACCENT); // 頭の花
       break;
+    case "careful":
+      c.rect(fx - 2, fy - 23, 7, 2, ACCENT); // 目深にかぶった帽子
+      c.rect(fx - 3, fy - 17, 8, 1, ACCENT); // えりを立てて首をすくめる
+      break;
   }
   return c.done(paletteOf(kind));
 }
@@ -189,6 +195,10 @@ function leave(kind: VisitorKind, legs: Legs): Sprite {
       c.rect(fx - 2, fy - 21, 7, 1, ACCENT); // はちまき
       c.rect(fx + 2, fy - 19, 2, 1, PINK); // ほほ
       c.rect(fx - 2, fy - 26, 2, 2, ACCENT); // 頭の花
+      break;
+    case "careful":
+      c.rect(fx - 2, fy - 23, 7, 2, ACCENT); // 目深にかぶった帽子
+      c.rect(fx - 3, fy - 17, 8, 1, ACCENT); // えりを立てて首をすくめる
       break;
   }
   return c.done([...paletteOf(kind), ...BOUQUET_COLORS]);

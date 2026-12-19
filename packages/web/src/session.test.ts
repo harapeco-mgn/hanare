@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { upcoming, verifyRecord, type Op } from "@hanare/rules";
+import { step, upcoming, verifyRecord, type Op } from "@hanare/rules";
 import { Session } from "./session";
 
 /** 受付が最初にサラリーマンになる種を探す(手組みの前提を固定するため)。 */
@@ -180,6 +180,30 @@ describe("セッション:性質", () => {
         if (s.state.ended?.reason === "timeout") expect(s.record.at(-1)).toBe("t");
       }),
     );
+  });
+
+  it("気を遣う人が出る長い遊びでも、記録の再生検証が画面側の最終状態と一致する", () => {
+    let withCareful = 0;
+    for (let seed = 0; seed < 60; seed++) {
+      const s = new Session(seed);
+      let sawCareful = false;
+      // 終わらない置き場所の先頭へ案内し続け(無ければ待たせる)、30 手で時間切れにする
+      for (let i = 0; i < 30 && s.state.ended === null; i++) {
+        const free = Array.from({ length: 9 }, (_, p) => p).find((p) => {
+          const r = step(s.state, p);
+          return r.valid && r.state.ended === null;
+        });
+        if (free === undefined) s.wait();
+        else s.place(free);
+        if (s.state.occupancy.some((o) => o?.kind === "careful")) sawCareful = true;
+      }
+      if (s.state.ended === null) s.timeout();
+      if (sawCareful) withCareful++;
+      const v = verifyRecord(seed, s.record);
+      expect(v.ok).toBe(true);
+      if (v.ok) expect(v.state).toEqual(s.state);
+    }
+    expect(withCareful).toBeGreaterThan(10);
   });
 
   it("生成範囲:3種の終わり方と、範囲外の押下、使用中の押下がどれも標本に出る", () => {
