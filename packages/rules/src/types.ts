@@ -6,7 +6,7 @@ export const PLACE_COUNT = 9;
 /**
  * 来訪者の種類。
  * 残りターン型: student / worker / elder / hanami / careful。
- * careful は、2 つ先の区画に人がいると、残りが 2 以上のあいだ残りターンが減らない(guide.ts)。
+ * careful は、2 つ先の区画に人がいると、残りが 2 以上のとき 1 回だけ帰るのが 1 ターン遅れる(guide.ts)。
  * 確率型: phone / scroll(残りターンを持たず、案内のたびに確率で帰るか決まる)。
  */
 export type VisitorKind =
@@ -53,6 +53,8 @@ export interface Visitor {
 export interface Occupant {
   readonly kind: VisitorKind;
   readonly turnsLeft: number | null;
+  /** 気を遣う人が、遅れを使い切った印。付いたあとは、2 つ先に人がいても遅れない。付く前は持たない。 */
+  readonly delayed?: boolean;
 }
 
 /** 0〜7 が区画、8 が温室。空きは null。 */
