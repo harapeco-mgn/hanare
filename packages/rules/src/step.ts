@@ -1,13 +1,14 @@
-import { ageOccupancy, countLeft, guide } from "./guide";
+import { ageOccupancy, clearedAt, countLeft, guide } from "./guide";
 import type { GuideResult, Op, State } from "./types";
 
-/** 待たせる。3回目は誰も減らさず、ターンも進めずに終わる。 */
+/** 待たせる。3回目は誰も減らさず、ターンも進めずに終わる。1・2回目で規定人数に達したらクリア。 */
 function wait(state: State): GuideResult {
   if (state.ended !== null) return { valid: false, reason: "ended", state };
   if (state.waitsLeft <= 1) {
     return { valid: true, state: { ...state, waitsLeft: 0, ended: { reason: "exhausted" } } };
   }
-  const occupancy = ageOccupancy(state.occupancy, -1, state.seed, state.turn);
+  const occupancy = ageOccupancy(state.occupancy, -1, state.seed, state.turn, state.stage);
+  const served = state.served + countLeft(state.occupancy, occupancy);
   return {
     valid: true,
     state: {
@@ -15,7 +16,8 @@ function wait(state: State): GuideResult {
       turn: state.turn + 1,
       occupancy,
       waitsLeft: state.waitsLeft - 1,
-      served: state.served + countLeft(state.occupancy, occupancy),
+      served,
+      ended: clearedAt(state.stage, served),
     },
   };
 }
@@ -27,7 +29,7 @@ function timeout(state: State): GuideResult {
 }
 
 /**
- * 操作を1つ適用する。0〜8 は案内、"w" は待たせる、"t" は時間切れ。
+ * 操作を1つ適用する。区画の番号は案内(温室の番号はステージによる)、"w" は待たせる、"t" は時間切れ。
  * 置けない操作は状態を変えず、理由つきで返す。
  */
 export function step(state: State, op: Op): GuideResult {

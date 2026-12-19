@@ -1,3 +1,4 @@
+// 注意: `stage` の検査はセッション取得より前に行う(拒否で DB を引かず、セッションも使い切らない)。
 import { RULE_VERSION, verifyRecord } from "@hanare/rules";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -90,6 +91,9 @@ export function mountResult(app: Hono, deps: ResultDeps): void {
         });
         return c.json({ error: "invalid_record" }, 422);
       };
+      // ランキングはスコアアタックだけ。ステージ制の記録(stage を付けたもの)は、スコアアタックの板に
+      // 載せてはいけないので、再生に入る前に拒否する(値は読まない。何も書かず、セッションも使い切らない)。
+      if (Object.hasOwn(body, "stage")) return rejectRecord("stage-not-accepted");
       const unavailable = (reason: string) => {
         logEvent(deps.log, "warn", "result_rejected", {
           session_id: sessionId,
