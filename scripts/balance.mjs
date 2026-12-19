@@ -7,6 +7,8 @@
 //   greedy : 終わらない置き場所のうち、次の受付の人の「終わらない置き場所」が最も多くなるものを選ぶ
 // 終わらない置き場所が無いときは「待たせる」(3回目で終わる)。
 // 指標: 平均の点数、平均のターン、30/60 ターンに届いた割合、手番のうち置き場所が無かった割合。
+// 段階別(序盤 0〜7 / 中盤 8〜19 / 終盤 20 以上。抽選の段階と同じ区切り): 手番のうち置き場所が無かった割合と、
+// その段階で終わった割合(入った中での割合と、1 手あたりの割合)。「中盤まで易しく終盤で難しい」かを見る。
 // rules の TypeScript は esbuild でその場で 1 つにまとめて読む(依存を足さない: api が持つ esbuild を借りる)。
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -77,25 +79,43 @@ const policies = {
   },
 };
 
+const PHASE_NAMES = ["序盤", "中盤", "終盤"];
+const phaseOf = (turn) => (turn < 8 ? 0 : turn < 20 ? 1 : 2);
+
 function playOne(seed, policy) {
   const rng = makeRng(seed + 7919);
   let state = createInitialState(seed);
   let stuck = 0;
   let moves = 0;
+  const phaseMoves = [0, 0, 0];
+  const phaseStuck = [0, 0, 0];
   while (state.ended === null && state.turn < cap) {
     const place = policy(state, rng);
+    const ph = phaseOf(state.turn);
     moves++;
+    phaseMoves[ph]++;
     if (place === null) {
       stuck++;
+      phaseStuck[ph]++;
       state = step(state, "w").state;
     } else {
       state = step(state, place).state;
     }
   }
-  return { score: state.served, turns: state.turn, stuck, moves, ended: state.ended !== null };
+  return {
+    score: state.served,
+    turns: state.turn,
+    stuck,
+    moves,
+    ended: state.ended !== null,
+    phaseMoves,
+    phaseStuck,
+    endPhase: state.ended !== null ? phaseOf(state.turn) : -1,
+  };
 }
 
 const rows = [];
+const phaseRows = [];
 for (const [name, policy] of Object.entries(policies)) {
   let score = 0;
   let turns = 0;
@@ -104,6 +124,10 @@ for (const [name, policy] of Object.entries(policies)) {
   let reach30 = 0;
   let reach60 = 0;
   let capped = 0;
+  const pMoves = [0, 0, 0];
+  const pStuck = [0, 0, 0];
+  const pEnd = [0, 0, 0];
+  const pEnter = [0, 0, 0];
   for (let seed = 1; seed <= games; seed++) {
     const r = playOne(seed, policy);
     score += r.score;
@@ -113,6 +137,21 @@ for (const [name, policy] of Object.entries(policies)) {
     if (r.turns >= 30) reach30++;
     if (r.turns >= 60) reach60++;
     if (!r.ended) capped++;
+    for (let k = 0; k < 3; k++) {
+      pMoves[k] += r.phaseMoves[k];
+      pStuck[k] += r.phaseStuck[k];
+      if (r.phaseMoves[k] > 0) pEnter[k]++;
+      if (r.endPhase === k) pEnd[k]++;
+    }
+  }
+  for (let k = 0; k < 3; k++) {
+    phaseRows.push({
+      方策: name,
+      段階: PHASE_NAMES[k],
+      置き場所なし率: pMoves[k] === 0 ? "-" : `${((pStuck[k] / pMoves[k]) * 100).toFixed(1)}%`,
+      "入った中で終わった割合": pEnter[k] === 0 ? "-" : `${((pEnd[k] / pEnter[k]) * 100).toFixed(1)}%`,
+      "1手あたり終わる割合": pMoves[k] === 0 ? "-" : `${((pEnd[k] / pMoves[k]) * 100).toFixed(2)}%`,
+    });
   }
   rows.push({
     方策: name,
@@ -126,3 +165,4 @@ for (const [name, policy] of Object.entries(policies)) {
 }
 console.log(`games=${games} cap=${cap} rules=${path.relative(process.cwd(), rulesDir) || "."}`);
 console.table(rows);
+console.table(phaseRows);
