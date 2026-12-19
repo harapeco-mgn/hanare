@@ -1,4 +1,5 @@
 import { bubbleDots, pressOffset, type PressKind } from "./effects";
+import { bubbleLook } from "./emphasis";
 import type { Game } from "./progress";
 import type { SceneFx } from "./scene";
 import { buildView, type View } from "./view";
@@ -33,6 +34,7 @@ export function buildFrame(
     fx: {
       figures: game.figures(),
       bubble: bubbleDots(reveal.sinceTurnMs ?? -1, reducedMotion),
+      look: bubbleLook(reveal.sinceTurnMs ?? -1, reducedMotion),
       shifts:
         press === null
           ? {}

@@ -14,6 +14,7 @@ import {
   groundColor,
 } from "./layout";
 import { DOT_COUNT, type BubbleState, type Shift } from "./effects";
+import type { BubbleLook } from "./emphasis";
 import type { Figure } from "./people";
 import type { Painter, Point, TextStyle } from "./painter";
 import type { Sprite } from "./sprite";
@@ -159,6 +160,8 @@ export interface SceneFx {
   readonly figures?: readonly Figure[];
   /** 吹き出しの点の数と大きさ。省くと完成形。 */
   readonly bubble?: BubbleState;
+  /** 吹き出しの強調(色と縁・点の太さ)。省くと、強調のない元の絵。 */
+  readonly look?: BubbleLook;
   /** 区画ごとの絵のずれ。 */
   readonly shifts?: Readonly<Record<number, Shift>>;
 }
@@ -182,19 +185,42 @@ export function renderField(
   }
 }
 
-function drawBubble(painter: Painter, slot: number, bubble: BubbleState | undefined): void {
+/** 強調した吹き出しの縁。吹き出しの形(丸い胴としっぽ)を、太さのぶん外へ広げた色の塗り。 */
+function drawBubbleOutline(painter: Painter, x: number, y: number, w: number, color: string): void {
+  const rects: [number, number, number, number][] = [
+    [x + 1 - w, y - w, 17 + 2 * w, 7 + 2 * w],
+    [x - w, y + 1, 19 + 2 * w, 5],
+    [x + 6 - w, y + 7, 7 + 2 * w, 1 + w],
+    [x + 7 - w, y + 8, 3 + 2 * w, 1 + w],
+    [x + 8 - w, y + 9, 1 + 2 * w, 1 + w],
+  ];
+  for (const [rx, ry, rw, rh] of rects) painter.polygon(rectPoints(rx, ry, rw, rh), color);
+}
+
+function drawBubble(
+  painter: Painter,
+  slot: number,
+  bubble: BubbleState | undefined,
+  look: BubbleLook | undefined,
+): void {
   const x = centerX(slot) - 10;
   const y = SLOT_TOP - 1;
-  if (bubble === undefined || (bubble.dots >= DOT_COUNT && bubble.scale === 1)) {
+  const complete = bubble === undefined || (bubble.dots >= DOT_COUNT && bubble.scale === 1);
+  if (look === undefined && complete) {
     painter.sprite(sprites.bubble, x, y);
     return;
   }
+  const dots = bubble?.dots ?? DOT_COUNT;
+  const scale = bubble?.scale ?? 1;
+  const base = look?.dotSize ?? 2;
+  const color = look?.color ?? INK;
+  if (look !== undefined) drawBubbleOutline(painter, x, y, look.outline, look.color);
   painter.sprite(sprites.bubbleBase, x, y);
-  for (let k = 0; k < bubble.dots; k++) {
-    const size = k === bubble.dots - 1 ? Math.round(2 * bubble.scale) : 2;
+  for (let k = 0; k < dots; k++) {
+    const size = k === dots - 1 ? Math.round(base * scale) : base;
     const left = x + 4 + 5 * k - Math.floor(size / 2);
     const top = y + 4 - Math.floor(size / 2);
-    painter.polygon(rectPoints(left, top, size, size), INK);
+    painter.polygon(rectPoints(left, top, size, size), color);
   }
 }
 
@@ -212,7 +238,7 @@ export function renderScene(painter: Painter, view: View, darkness = 0, fx: Scen
   for (const f of figures)
     if (f.layer === "road" && leaving(f)) painter.sprite(spriteOf(f), f.x, f.y);
   for (const slot of view.slots) {
-    if (slot.turned) drawBubble(painter, slot.slot, fx.bubble);
+    if (slot.turned) drawBubble(painter, slot.slot, fx.bubble, fx.look);
   }
   for (const f of figures) {
     const badge = f.live ? (view.slots[f.slot]?.badge ?? null) : null;

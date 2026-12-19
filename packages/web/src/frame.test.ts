@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildFrame } from "./frame";
+import { bubbleLook } from "./emphasis";
 import { Game } from "./progress";
 import { Session } from "./session";
 
@@ -52,5 +53,36 @@ describe("1コマぶんの表示データ", () => {
       dx: 1,
       dy: 0,
     });
+  });
+
+  it("吹き出しの強調は、動きの設定だけで決まる(判定には関わらない)", () => {
+    const g = new Game(() => turnedSeed());
+    g.start();
+    g.place(0, true);
+    g.place(1, true);
+    for (let i = 0; i < 10; i++) g.tick(25);
+    const still = buildFrame(g, null, 0, true);
+    const moving = buildFrame(g, null, 0, false);
+    expect(still?.fx.look).toEqual(bubbleLook(g.reveal.sinceTurnMs ?? -1, true));
+    expect(moving?.fx.look).toEqual(bubbleLook(g.reveal.sinceTurnMs ?? -1, false));
+    expect(still?.view).toEqual(moving?.view);
+  });
+
+  it("演出の設定を変えても、ルールの記録と結果は変わらない(AC-3)", () => {
+    const run = (reduced: boolean): { record: unknown; ended: unknown } => {
+      const g = new Game(() => turnedSeed());
+      g.start();
+      g.place(0, reduced);
+      g.place(1, reduced);
+      for (let i = 0; i < 40; i++) {
+        g.tick(25);
+        buildFrame(g, null, i * 25, reduced);
+      }
+      return { record: g.session?.record, ended: g.session?.state.ended };
+    };
+    const a = run(true);
+    const b = run(false);
+    expect(a.ended).toMatchObject({ reason: "turned" });
+    expect(b).toEqual(a);
   });
 });
