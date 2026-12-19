@@ -40,7 +40,7 @@ const rules = await import(`data:text/javascript;base64,${Buffer.from(code).toSt
 const { createInitialState, step, STAGES } = rules;
 // 古い rules(--rules で別の版を比べるとき)にはステージが無い。基準だけ受ける。
 if (!STAGES && stageArg !== undefined) throw new Error("この rules にはステージがありません");
-if (STAGES && stageArg !== undefined && !(stageArg in STAGES))
+if (STAGES && stageArg !== undefined && !Object.hasOwn(STAGES, stageArg))
   throw new Error(`知らないステージ: ${stageId}`);
 const def = stageArg === undefined ? null : STAGES[stageArg];
 const placeCount = def ? def.placeCount : rules.PLACE_COUNT;

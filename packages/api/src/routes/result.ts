@@ -1,3 +1,4 @@
+// 注意: `stage` の検査はセッション取得より前に行う(拒否で DB を引かず、セッションも使い切らない)。
 import { RULE_VERSION, verifyRecord } from "@hanare/rules";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";

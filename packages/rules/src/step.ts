@@ -29,7 +29,7 @@ function timeout(state: State): GuideResult {
 }
 
 /**
- * 操作を1つ適用する。0〜8 は案内、"w" は待たせる、"t" は時間切れ。
+ * 操作を1つ適用する。区画の番号は案内(温室の番号はステージによる)、"w" は待たせる、"t" は時間切れ。
  * 置けない操作は状態を変えず、理由つきで返す。
  */
 export function step(state: State, op: Op): GuideResult {
