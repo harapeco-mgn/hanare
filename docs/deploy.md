@@ -16,7 +16,8 @@
 ## 1. AWS の事前準備(人)
 
 - アカウントの無料/有料プランの状態を確認する。
-- 作業用の IAM ユーザーまたはロールを用意する(ルートの鍵は使わない)。
+- 作業用の IAM ユーザーまたはロールを用意する(ルートの鍵は使わない)。ルートには MFA を付け、アクセスキーは作らない(`aws iam get-account-summary --query "SummaryMap.[AccountMFAEnabled,AccountAccessKeysPresent]"` が `[1, 0]` になる)。
+- 別の AWS アカウント(仕事用など)の認証を上書きしないよう、花れ離れ用には名前付きプロファイルを使う。`aws login --profile hanare` でログインし、以後の `terraform`・`scripts/deploy-*.sh`・`aws` には `AWS_PROFILE=hanare` を付ける。`default` を上書きしない。実行前に `aws sts get-caller-identity --profile hanare` で、意図したアカウントの IAM ユーザーであること(`:root` でないこと)を確かめる。
 - リージョンを決める。
 - AWS Budgets に月予算を作り、超えそうならメールで知らせる設定にする。
 - プランなし(従量課金)で配信する。定額プラン Free は申し込まない(後述「CloudFront の料金プランの方針」)。
