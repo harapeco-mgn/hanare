@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectSprites, colorCount, paletteUsage } from "./palette";
+import { collectSprites, colorCount, normalizeColor, paletteUsage } from "./palette";
 import { fromRows } from "./sprite";
 import { sprites } from "./sprites";
 
@@ -24,6 +24,19 @@ describe("パレットの集計", () => {
       ["#222222", 1],
     ]);
     expect(colorCount([s])).toBe(2);
+  });
+
+  it("色の文字列は、大文字小文字と 3 桁表記の違いを同じ色として数える", () => {
+    expect(normalizeColor("#ABC")).toBe("#aabbcc");
+    expect(normalizeColor(" #AaBbCc ")).toBe("#aabbcc");
+    expect(normalizeColor("rgba(1, 2, 3, 0.5)")).toBe("rgba(1, 2, 3, 0.5)");
+    const s = fromRows(["123"], [null, "#ABCDEF", "#abcdef", "#AABBCC"]);
+    const t = fromRows(["1"], [null, "#abc"]);
+    expect([...paletteUsage([s, t])]).toEqual([
+      ["#abcdef", 2],
+      ["#aabbcc", 2],
+    ]);
+    expect(colorCount([s, t])).toBe(2);
   });
 
   it("全スプライトの使用色は、上限以下(AC-1)", () => {

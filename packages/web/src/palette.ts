@@ -7,13 +7,22 @@ export function collectSprites(group: unknown): Sprite[] {
   return Object.values(group).flatMap(collectSprites);
 }
 
+/** 色の文字列をそろえる(小文字にし、`#abc` は `#aabbcc` に展開)。大文字小文字の違いを別の色にしない。 */
+export function normalizeColor(css: string): string {
+  const c = css.trim().toLowerCase();
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(c);
+  return short !== null ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : c;
+}
+
 /** 絵の使用色(画素が実際に指している色)ごとの画素数。透明は数えない。 */
 export function paletteUsage(all: readonly Sprite[]): ReadonlyMap<string, number> {
   const usage = new Map<string, number>();
   for (const sprite of all) {
     for (const index of sprite.pixels) {
-      const color = sprite.palette[index] ?? null;
-      if (color !== null) usage.set(color, (usage.get(color) ?? 0) + 1);
+      const raw = sprite.palette[index] ?? null;
+      if (raw === null) continue;
+      const color = normalizeColor(raw);
+      usage.set(color, (usage.get(color) ?? 0) + 1);
     }
   }
   return usage;

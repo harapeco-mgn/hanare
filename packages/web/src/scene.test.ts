@@ -444,6 +444,18 @@ describe("振り向きの強調", () => {
     expect(colorsOf(r.calls)).not.toContain(EMPHASIS_COLOR);
   });
 
+  it("look を省いたときの描画呼び出し列は、fx を渡さないときと完全に一致し、元の吹き出しを使う", () => {
+    const omitted = recorder();
+    renderScene(omitted.painter, buildView(turned(), 1), 0);
+    const explicit = recorder();
+    renderScene(explicit.painter, buildView(turned(), 1), 0, {});
+    expect(explicit.calls).toEqual(omitted.calls);
+    expect(omitted.calls.some((c) => c.t === "sprite" && c.sprite === sprites.bubble)).toBe(true);
+    expect(omitted.calls.some((c) => c.t === "sprite" && c.sprite === sprites.bubbleBase)).toBe(
+      false,
+    );
+  });
+
   it("強調があると、縁を吹き出しの土台より先に塗り、点を同じ色で太く描く", () => {
     const r = recorder();
     renderScene(r.painter, buildView(turned(), 1), 0, { look: bubbleLook(0, true) });
