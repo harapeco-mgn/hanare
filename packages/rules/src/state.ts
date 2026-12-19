@@ -1,12 +1,6 @@
 import { RAND_BAND, rand } from "./rand";
-import {
-  PLACE_COUNT,
-  VISITOR_KINDS,
-  WAIT_LIMIT,
-  type State,
-  type Visitor,
-  type VisitorKind,
-} from "./types";
+import { stageOf, type StageId } from "./stage";
+import { VISITOR_KINDS, WAIT_LIMIT, type State, type Visitor, type VisitorKind } from "./types";
 
 /** 難しさの段階。VISITOR_KINDS と同じ並びで、種類ごとの重みを持つ。 */
 const PHASES: readonly { readonly until: number; readonly weights: readonly number[] }[] = [
@@ -36,12 +30,13 @@ export function upcoming(state: State): Visitor[] {
   return [1, 2, 3].map((k) => visitorAt(state.seed, state.guided + k));
 }
 
-/** 全区画が空き、受付に1人いる状態から始める。 */
-export function createInitialState(seed: number): State {
+/** 全区画が空き、受付に1人いる状態から始める。stage を省くとスコアアタック(状態にステージは持たない)。 */
+export function createInitialState(seed: number, stage?: StageId): State {
   return {
     seed,
+    ...(stage === undefined ? {} : { stage }),
     turn: 0,
-    occupancy: Array.from({ length: PLACE_COUNT }, () => null),
+    occupancy: Array.from({ length: stageOf(stage).placeCount }, () => null),
     reception: visitorAt(seed, 0),
     ended: null,
     waitsLeft: WAIT_LIMIT,

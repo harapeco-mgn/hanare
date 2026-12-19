@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 自動プレイでバランスを測る(テストとは別。ルールを変える前後で同じ種の数を回して比べる)。
-//   node scripts/balance.mjs [--games 3000] [--rules packages/rules] [--cap 300]
+//   node scripts/balance.mjs [--games 3000] [--rules packages/rules] [--cap 300] [--stage score|line8|line5|ring6]
 // 方策は 2 つ。どちらも、案内する前に step で 1 手先を試し、終わらない置き場所だけを選ぶ
 // (神頼みの結果も種から決まるので、先読みは確定した結果を見ている。人より強い目安)。
 //   random : 終わらない置き場所から、種つきの乱数で選ぶ
@@ -21,6 +21,9 @@ const opt = (name, fallback) => {
 };
 const games = Number(opt("games", "3000"));
 const cap = Number(opt("cap", "300"));
+// score はステージを持たないスコアアタック(既定)。ほかはステージ制(規定人数でクリア)。
+const stageId = opt("stage", "score");
+const stageArg = stageId === "score" ? undefined : stageId;
 const rulesDir = path.resolve(opt("rules", "packages/rules"));
 
 const require = createRequire(path.resolve("packages/api/package.json"));
@@ -34,7 +37,15 @@ const built = await esbuild.build({
 });
 const code = built.outputFiles[0].text;
 const rules = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
-const { createInitialState, step, PLACE_COUNT } = rules;
+const { createInitialState, step, STAGES } = rules;
+// 古い rules(--rules で別の版を比べるとき)にはステージが無い。基準だけ受ける。
+if (!STAGES && stageArg !== undefined) throw new Error("この rules にはステージがありません");
+if (STAGES && stageArg !== undefined && !(stageArg in STAGES))
+  throw new Error(`知らないステージ: ${stageId}`);
+const def = stageArg === undefined ? null : STAGES[stageArg];
+const placeCount = def ? def.placeCount : rules.PLACE_COUNT;
+const clearAt = def ? def.clearAt : null;
+const isFailure = (state) => state.ended !== null && state.ended.reason !== "cleared";
 
 /** 種つきの小さな乱数(方策の選択用。ルールの乱数とは別)。 */
 function makeRng(seed) {
@@ -51,9 +62,9 @@ function makeRng(seed) {
 
 function safePlaces(state) {
   const out = [];
-  for (let p = 0; p < PLACE_COUNT; p++) {
+  for (let p = 0; p < placeCount; p++) {
     const r = step(state, p);
-    if (r.valid && r.state.ended === null) out.push({ place: p, next: r.state });
+    if (r.valid && !isFailure(r.state)) out.push({ place: p, next: r.state });
   }
   return out;
 }
@@ -85,7 +96,7 @@ const phaseOf = (turn) => (turn < 8 ? 0 : turn < 20 ? 1 : 2);
 
 function playOne(seed, policy) {
   const rng = makeRng(seed + 7919);
-  let state = createInitialState(seed);
+  let state = createInitialState(seed, stageArg);
   let stuck = 0;
   let moves = 0;
   const phaseMoves = [0, 0, 0];
@@ -108,10 +119,11 @@ function playOne(seed, policy) {
     turns: state.turn,
     stuck,
     moves,
-    ended: state.ended !== null,
+    ended: isFailure(state),
+    cleared: state.ended !== null && state.ended.reason === "cleared",
     phaseMoves,
     phaseStuck,
-    endPhase: state.ended !== null ? phaseOf(state.turn) : -1,
+    endPhase: isFailure(state) ? phaseOf(state.turn) : -1,
   };
 }
 
@@ -125,6 +137,7 @@ for (const [name, policy] of Object.entries(policies)) {
   let reach30 = 0;
   let reach60 = 0;
   let capped = 0;
+  let cleared = 0;
   const pMoves = [0, 0, 0];
   const pStuck = [0, 0, 0];
   const pEnd = [0, 0, 0];
@@ -137,7 +150,8 @@ for (const [name, policy] of Object.entries(policies)) {
     moves += r.moves;
     if (r.turns >= 30) reach30++;
     if (r.turns >= 60) reach60++;
-    if (!r.ended) capped++;
+    if (r.cleared) cleared++;
+    if (!r.ended && !r.cleared) capped++;
     for (let k = 0; k < 3; k++) {
       pMoves[k] += r.phaseMoves[k];
       pStuck[k] += r.phaseStuck[k];
@@ -162,9 +176,14 @@ for (const [name, policy] of Object.entries(policies)) {
     "30到達": `${((reach30 / games) * 100).toFixed(1)}%`,
     "60到達": `${((reach60 / games) * 100).toFixed(1)}%`,
     置き場所なし率: `${((stuck / moves) * 100).toFixed(1)}%`,
+    ...(clearAt === null
+      ? {}
+      : { [`規定${clearAt}人に達した割合`]: `${((cleared / games) * 100).toFixed(1)}%` }),
     上限到達: `${((capped / games) * 100).toFixed(1)}%`,
   });
 }
-console.log(`games=${games} cap=${cap} rules=${path.relative(process.cwd(), rulesDir) || "."}`);
+console.log(
+  `stage=${stageId} games=${games} cap=${cap} rules=${path.relative(process.cwd(), rulesDir) || "."}`,
+);
 console.table(rows);
 console.table(phaseRows);

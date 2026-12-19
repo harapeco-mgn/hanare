@@ -6,6 +6,8 @@ export { step } from "./step";
 export { timeLimitMs } from "./timeLimit";
 export { verifyRecord } from "./verify";
 export type { RejectReason, VerifyResult } from "./verify";
+export { SCORE_ATTACK, STAGES, STAGE_IDS, isStageId, stageOf } from "./stage";
+export type { StageDef, StageId } from "./stage";
 export { RAND_BAND, rand } from "./rand";
 export { createInitialState, upcoming, visitorAt } from "./state";
 export {
