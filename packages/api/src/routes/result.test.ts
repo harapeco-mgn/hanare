@@ -219,6 +219,23 @@ describe("POST /sessions/:id/result", () => {
     expect(RECORD).toEqual(makeRecord(SEED, 6));
   });
 
+  it("ステージ制の記録は拒否する(422)。何も保存せず、セッションは使い切らない", async () => {
+    const { db, lines, loginAs, newSession, submit, scoreCount } = setup();
+    const cookie = await loginAs("Hanako");
+    await newSession("S1");
+    // 値が何であっても(基準と同じ並びの ID も、未知の値も、null も)、stage を付けた提出は受けない
+    for (const stage of ["line8", "line5", "ring6", "nope", null, 0]) {
+      const res = await submit("S1", cookie, { record: RECORD, stage });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({ error: "invalid_record" });
+    }
+    expect(scoreCount()).toBe(0);
+    expect((await getSession(db, "S1"))?.status).toBe("playing");
+    expect(lines.filter((l) => l.includes("stage-not-accepted"))).toHaveLength(6);
+    // stage を付けなければ、同じ記録は通る
+    expect((await submit("S1", cookie, { record: RECORD })).status).toBe(200);
+  });
+
   it("AC-6: board はセッションの rule_version から決まる(リクエストの値は無視)", async () => {
     const { db, loginAs, newSession, submit, scoreCount } = setup();
     const cookie = await loginAs("Hanako");
