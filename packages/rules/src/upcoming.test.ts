@@ -47,7 +47,7 @@ describe("次に来る3人", () => {
 
   it("序盤から中盤をまたぐときも段階は通し番号で決まる(種 1 の 19・20・21 人目)", () => {
     const s: State = { ...createInitialState(1), guided: 18, turn: 18 };
-    expect(upcoming(s)).toEqual([{ kind: "elder" }, { kind: "worker" }, { kind: "scroll" }]);
+    expect(upcoming(s)).toEqual([{ kind: "elder" }, { kind: "worker" }, { kind: "hanami" }]);
   });
 
   it("入力を書き換えない", () => {

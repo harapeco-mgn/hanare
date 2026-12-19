@@ -5,10 +5,12 @@ export const PLACE_COUNT = 9;
 
 /**
  * 来訪者の種類。
- * 残りターン型: student / worker / elder / hanami。
+ * 残りターン型: student / worker / elder / hanami / careful。
+ * careful は、2 つ先の区画に人がいると、残りが 2 以上のあいだ残りターンが減らない(guide.ts)。
  * 確率型: phone / scroll(残りターンを持たず、案内のたびに確率で帰るか決まる)。
  */
-export type VisitorKind = "student" | "worker" | "elder" | "phone" | "scroll" | "hanami";
+export type VisitorKind =
+  "student" | "worker" | "elder" | "phone" | "scroll" | "hanami" | "careful";
 
 export const VISITOR_KINDS: readonly VisitorKind[] = [
   "student",
@@ -17,6 +19,7 @@ export const VISITOR_KINDS: readonly VisitorKind[] = [
   "phone",
   "scroll",
   "hanami",
+  "careful",
 ];
 
 /** 残りターンの初期値。確率型は null。 */
@@ -27,6 +30,7 @@ export const VISITOR_TURNS: Readonly<Record<VisitorKind, number | null>> = {
   phone: null,
   scroll: null,
   hanami: 4,
+  careful: 3,
 };
 
 /** 1ターンごとに帰る確率。残りターン型は null。 */
@@ -37,6 +41,7 @@ export const VISITOR_CHANCE: Readonly<Record<VisitorKind, number | null>> = {
   phone: 0.35,
   scroll: 0.2,
   hanami: null,
+  careful: null,
 };
 
 /** 受付にいる人。 */

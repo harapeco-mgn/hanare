@@ -442,7 +442,7 @@ describe("6種を含む不変条件", () => {
     );
   });
 
-  it("帰った人以外の占有は、確率型の残りターンが null のまま、残りターン型は1ずつ減る", () => {
+  it("帰った人以外の占有は、確率型の残りターンが null のまま、残りターン型は1ずつ減る(気を遣う人だけ据え置きもある)", () => {
     fc.assert(
       fc.property(stateArb, placeArb, (s, p) => {
         const r = guide(s, p);
@@ -454,6 +454,11 @@ describe("6種を含む不変条件", () => {
           expect(before).not.toBeNull();
           expect(after.kind).toBe((before as Occupant).kind);
           const was = (before as Occupant).turnsLeft;
+          if (was !== null && after.kind === "careful") {
+            // 2 つ先に人がいて残り 2 以上なら据え置き(詳しくは careful.test.ts)
+            expect([was - 1, was]).toContain(after.turnsLeft);
+            return;
+          }
           expect(after.turnsLeft).toBe(was === null ? null : was - 1);
           expect(VISITOR_CHANCE[after.kind] === null).toBe(after.turnsLeft !== null);
         });
