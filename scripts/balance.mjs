@@ -149,7 +149,8 @@ for (const [name, policy] of Object.entries(policies)) {
       方策: name,
       段階: PHASE_NAMES[k],
       置き場所なし率: pMoves[k] === 0 ? "-" : `${((pStuck[k] / pMoves[k]) * 100).toFixed(1)}%`,
-      "入った中で終わった割合": pEnter[k] === 0 ? "-" : `${((pEnd[k] / pEnter[k]) * 100).toFixed(1)}%`,
+      入った中で終わった割合:
+        pEnter[k] === 0 ? "-" : `${((pEnd[k] / pEnter[k]) * 100).toFixed(1)}%`,
       "1手あたり終わる割合": pMoves[k] === 0 ? "-" : `${((pEnd[k] / pMoves[k]) * 100).toFixed(2)}%`,
     });
   }
