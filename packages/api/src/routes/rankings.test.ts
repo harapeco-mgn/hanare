@@ -5,7 +5,7 @@ import { createApp } from "../app";
 import { TABLES } from "../db/config";
 import type { Db } from "../db/client";
 import { createMemoryDb } from "../db/memory";
-import { boardName, putScore } from "../db/scores";
+import { boardName, putScore, submitScore } from "../db/scores";
 import { createUser, toNameKey } from "../db/users";
 import { RANKING_FETCH, RANKING_MAX_AGE_SECONDS, RANKING_SIZE } from "./rankings";
 
@@ -42,8 +42,20 @@ function setup(wrap: (db: Db) => Db = (d) => d, clock: { now: number } = { now: 
       log: [1, 2, "t"],
       createdAt: new Date(atMs),
     });
+  // 本番の提出と同じ経路(人ごとの最高点の行)。
+  const submit = (name: string, userId: string, score: number, atMs: number, board = BOARD) =>
+    submitScore(db, {
+      sessionId: `s${++n}`,
+      board,
+      userId,
+      nameKey: toNameKey(name),
+      score,
+      turns: 5,
+      log: [1, 2, "t"],
+      createdAt: new Date(atMs),
+    });
   const get = (path = "/rankings") => app.request(path);
-  return { db, lines, app, addUser, addScore, get };
+  return { db, lines, app, addUser, addScore, submit, get };
 }
 
 type Body = { board: string; entries: { rank: number; name: string; score: number }[] };
@@ -196,7 +208,7 @@ describe("GET /rankings", () => {
     expect(calls).toEqual(["QueryCommand", "BatchGetCommand"]);
   });
 
-  it("同じ人の記録が複数あっても、users のキーは重複させずに引く", async () => {
+  it("旧形式の行(同じ人に複数行)があっても、users のキーは重複させず、1 人 1 行(最高点)で返す", async () => {
     const keys: number[] = [];
     const t = setup((db) => ({
       send: (async (c: unknown) => {
@@ -210,7 +222,65 @@ describe("GET /rankings", () => {
     await t.addScore("はなこ", "U1", 2, T0 + 1);
     const body = (await (await t.get()).json()) as Body;
     expect(keys).toEqual([1]);
-    expect(body.entries.map((e) => e.score)).toEqual([2, 1]);
+    expect(body.entries).toEqual([{ rank: 1, name: "はなこ", score: 2 }]);
+  });
+
+  describe("#75: 1 人 1 行(人ごとの最高点)", () => {
+    it("AC-1: 同じ人が何度出しても最高点の 1 行だけ。更新・低い点が後から・同点", async () => {
+      const t = setup();
+      await t.addUser("はなこ", "U1");
+      await t.addUser("たろう", "U2");
+      await t.submit("はなこ", "U1", 10, T0);
+      await t.submit("はなこ", "U1", 30, T0 + 1);
+      await t.submit("はなこ", "U1", 20, T0 + 2);
+      await t.submit("はなこ", "U1", 30, T0 + 3);
+      await t.submit("たろう", "U2", 30, T0 + 4);
+      const body = (await (await t.get()).json()) as Body;
+      expect(body).toEqual({
+        board: BOARD,
+        entries: [
+          { rank: 1, name: "はなこ", score: 30 },
+          { rank: 2, name: "たろう", score: 30 },
+        ],
+      });
+    });
+
+    it("AC-2: 上限 20 件に 20 人分が入る(1 人が複数行で埋めない)", async () => {
+      const t = setup();
+      for (let u = 1; u <= 25; u++) await t.addUser(`ユーザー${u}`, `U${u}`);
+      // 1 人目だけが 30 回出す。旧形式なら上位 20 件を 1 人が埋める。
+      for (let i = 0; i < 30; i++) await t.submit("ユーザー1", "U1", 1000 + i, T0 + i);
+      for (let u = 2; u <= 25; u++) await t.submit(`ユーザー${u}`, `U${u}`, u, T0 + 100 + u);
+      const body = (await (await t.get()).json()) as Body;
+      expect(body.entries).toHaveLength(RANKING_SIZE);
+      expect(new Set(body.entries.map((e) => e.name)).size).toBe(RANKING_SIZE);
+      expect(body.entries[0]).toEqual({ rank: 1, name: "ユーザー1", score: 1029 });
+      expect(body.entries[1]).toEqual({ rank: 2, name: "ユーザー25", score: 25 });
+    });
+
+    it("読み取りは Query 1 + BatchGet 1 のまま", async () => {
+      const calls: string[] = [];
+      const t = setup((db) => ({
+        send: (async (c: unknown) => {
+          calls.push((c as object).constructor.name);
+          return db.send(c as never);
+        }) as Db["send"],
+      }));
+      await t.addUser("はなこ", "U1");
+      await t.submit("はなこ", "U1", 5, T0);
+      await t.submit("はなこ", "U1", 9, T0 + 1);
+      await t.get();
+      expect(calls).toEqual(["QueryCommand", "BatchGetCommand"]);
+    });
+
+    it("板ごとに別の行。別の版の板の点数は混ざらない", async () => {
+      const t = setup();
+      await t.addUser("はなこ", "U1");
+      await t.submit("はなこ", "U1", 50, T0, "score_attack#v0");
+      await t.submit("はなこ", "U1", 7, T0 + 1);
+      const body = (await (await t.get()).json()) as Body;
+      expect(body.entries).toEqual([{ rank: 1, name: "はなこ", score: 7 }]);
+    });
   });
 
   it("記録が無ければ users は読まない", async () => {

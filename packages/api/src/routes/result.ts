@@ -4,7 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { requireAuth } from "../auth/require-auth";
 import type { GetSigningKey } from "../auth/signing-key";
 import type { Db } from "../db/client";
-import { boardName, putScore } from "../db/scores";
+import { boardName, submitScore } from "../db/scores";
 import { SessionNotPlayableError, getSession, markSubmitted } from "../db/sessions";
 import { logEvent, type LogSink } from "../log";
 
@@ -50,12 +50,11 @@ export function replayRecord(seed: number, record: unknown): ReplayResult {
 //      種を知らない人は有効な記録を作れないので、session_id だけ知っていても先に提出して
 //      使い切ることはできない。
 //   2. markSubmitted(playing → submitted と user_id を 1 回の条件付き更新で)。同時に 2 回来ても 1 本だけ通る。
-//   3. putScore。
-//   2 と 3 を逆にすると、点数だけ残って再送でき、1 セッションに複数回載せられる。
-//   putScore が失敗してもセッションは submitted のままで、再送はできない(安全側: 二重に載るより、
+//   3. submitScore(人ごとの最高点の行へ。既存より高いときだけ書く。#75)。
+//   2 と 3 を逆にすると、点数だけ残って再送でき、1 セッションで何度も最高点を狙えてしまう。
+//   submitScore が失敗してもセッションは submitted のままで、再送はできない(安全側: 二重に載るより、
 //   1 回の記録を失う方を選ぶ)。この場合は 500 を返し、session_id 付きでログに残す。
-//   putScore の条件失敗(同じ session_id の行が既にある)は、markSubmitted を通った後には起こらないはずの
-//   不整合なので、409 ではなく 500 にして気づけるようにする。
+//   最高点でなかった提出は失敗ではなく、通常どおり 200 で点数を返す(ランキングは変わらない)。
 export function mountResult(app: Hono, deps: ResultDeps): void {
   app.post(
     "/sessions/:id/result",
@@ -145,7 +144,7 @@ export function mountResult(app: Hono, deps: ResultDeps): void {
           if (e instanceof SessionNotPlayableError) return unavailable("session-unavailable");
           throw e;
         }
-        await putScore(deps.db(), {
+        const { updated } = await submitScore(deps.db(), {
           sessionId,
           board: boardName(session.mode, session.rule_version),
           userId,
@@ -159,6 +158,7 @@ export function mountResult(app: Hono, deps: ResultDeps): void {
           session_id: sessionId,
           user_id: userId,
           score: replay.score,
+          best: updated,
         });
         return c.json({ score: replay.score, turns: replay.turns });
       } catch (e) {

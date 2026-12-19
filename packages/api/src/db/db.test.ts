@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { BatchGetCommand, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  BatchGetCommand,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 import { createDb, isConditionalCheckFailed } from "./client";
 import { CAPACITY, TABLES, FREE_TIER_CAPACITY, totalCapacity } from "./config";
 import { BatchWriteCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
@@ -9,12 +15,15 @@ import {
   DELETE_BATCH_SIZE,
   MAX_RANKING_LIMIT,
   boardName,
+  bestKey,
   boardsUpTo,
   deleteScoreBatch,
   findScoreIdsByUser,
+  getBestScore,
   getScore,
   listRanking,
   putScore,
+  submitScore,
 } from "./scores";
 import { SessionNotPlayableError, createSession, getSession, markSubmitted } from "./sessions";
 import {
@@ -203,6 +212,160 @@ describe("scores", () => {
     await listRanking(spy, "b", 7.9);
     expect(sent).toEqual([MAX_RANKING_LIMIT, 1, 7]);
     await expect(listRanking(spy, "b", Number.NaN)).rejects.toThrow(RangeError);
+  });
+});
+
+describe("人ごとの最高点の行(#75)", () => {
+  const B = boardName("score_attack", 1);
+  const sub = (
+    db: ReturnType<typeof createMemoryDb>,
+    sessionId: string,
+    userId: string,
+    score: number,
+    atMs: number,
+    board = B,
+  ) =>
+    submitScore(db, {
+      sessionId,
+      board,
+      userId,
+      nameKey: `k-${userId}`,
+      score,
+      turns: 3,
+      log: [1, "t"],
+      createdAt: new Date(atMs),
+    });
+  const rows = (db: ReturnType<typeof createMemoryDb>) => db.tables.get(TABLES.scores)!;
+
+  it("初回は書き、主キーは板と人から決まる。セッションの ID は source_session_id に残る", async () => {
+    const db = createMemoryDb();
+    const r = await sub(db, "s1", "u1", 10, 1000);
+    expect(r.updated).toBe(true);
+    expect(r.item.session_id).toBe(bestKey(B, "u1"));
+    expect(bestKey(B, "u1")).toBe("best#score_attack#v1#u1");
+    expect(await getBestScore(db, B, "u1")).toEqual(r.item);
+    expect(r.item.source_session_id).toBe("s1");
+    expect(await getBestScore(db, B, "none")).toBeUndefined();
+  });
+
+  it("高い点で更新・低い点は無視・同点は無視(等号では書かない)", async () => {
+    const db = createMemoryDb();
+    await sub(db, "s1", "u1", 10, 1000);
+    expect((await sub(db, "s2", "u1", 20, 2000)).updated).toBe(true);
+    expect((await getBestScore(db, B, "u1"))?.source_session_id).toBe("s2");
+    expect((await sub(db, "s3", "u1", 5, 3000)).updated).toBe(false);
+    const same = await sub(db, "s4", "u1", 20, 4000);
+    expect(same.updated).toBe(false);
+    const kept = await getBestScore(db, B, "u1");
+    expect(kept).toMatchObject({
+      source_session_id: "s2",
+      score: 20,
+      created_at: new Date(2000).toISOString(),
+      rank_key: makeRankKey(20, 2000),
+    });
+    expect(rows(db).size).toBe(1);
+  });
+
+  it("人・板ごとに別の行で、ランキングには人ごとに 1 行", async () => {
+    const db = createMemoryDb();
+    await sub(db, "a1", "u1", 10, 1000);
+    await sub(db, "a2", "u1", 30, 2000);
+    await sub(db, "b1", "u2", 30, 1500);
+    await sub(db, "c1", "u1", 99, 1, "score_attack#v2");
+    expect(rows(db).size).toBe(3);
+    const top = await listRanking(db, B, 10);
+    expect(top.map((r) => [r.user_id, r.score])).toEqual([
+      ["u2", 30],
+      ["u1", 30],
+    ]);
+  });
+
+  it("同時に提出しても、高い方が残る(どちらの順で届いても)", async () => {
+    for (const order of [
+      [10, 40, 25],
+      [40, 25, 10],
+      [25, 10, 40],
+    ]) {
+      const db = createMemoryDb();
+      await Promise.all(order.map((sc, i) => sub(db, `s${sc}`, "u1", sc, 1000 + i)));
+      expect((await getBestScore(db, B, "u1"))?.score).toBe(40);
+      expect(rows(db).size).toBe(1);
+    }
+  });
+
+  it("条件付き書き込みの失敗以外の例外は、そのまま投げる", async () => {
+    const failing = {
+      send: async () => {
+        throw new Error("write failed");
+      },
+    };
+    await expect(
+      submitScore(failing, {
+        sessionId: "s",
+        board: B,
+        userId: "u",
+        nameKey: "k",
+        score: 1,
+        turns: 1,
+        log: [],
+        createdAt: new Date(1),
+      }),
+    ).rejects.toThrow("write failed");
+  });
+
+  it("性質: 任意の提出列で、各人の最高点だけが 1 行ずつ残り、順位は点数の降順", async () => {
+    // 種を固定した擬似乱数(mulberry32)。新しい依存を足さず、数百通りの提出列を試す。
+    const rng = (seed: number) => () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let seed = 1; seed <= 300; seed++) {
+      const rand = rng(seed);
+      const db = createMemoryDb();
+      const expected = new Map<string, number>();
+      const n = 1 + Math.floor(rand() * 40);
+      const subs: Promise<unknown>[] = [];
+      for (let i = 0; i < n; i++) {
+        const user = `u${Math.floor(rand() * 6)}`;
+        const score = Math.floor(rand() * 8); // 小さい範囲で、同点を多く出す
+        expected.set(user, Math.max(expected.get(user) ?? -1, score));
+        const p = sub(db, `s${i}`, user, score, 1000 + i);
+        // 半分は順に待ち、半分は同時に投げる。
+        if (rand() < 0.5) await p;
+        else subs.push(p);
+      }
+      await Promise.all(subs);
+      const top = await listRanking(db, B, MAX_RANKING_LIMIT);
+      expect(top.length).toBe(expected.size);
+      expect(new Set(top.map((r) => r.user_id)).size).toBe(top.length);
+      for (const r of top) expect(r.score).toBe(expected.get(r.user_id));
+      const scores = top.map((r) => r.score);
+      expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    }
+  });
+
+  it("偽の DynamoDB は OR を解釈する(AND が先に結び付く)", async () => {
+    const db = createMemoryDb();
+    const put = (cond: string, vals: Record<string, unknown>) =>
+      db.send(
+        new PutCommand({
+          TableName: TABLES.scores,
+          Item: { session_id: "x", n: 5 },
+          ConditionExpression: cond,
+          ExpressionAttributeValues: vals,
+        }),
+      );
+    await put("attribute_not_exists(session_id) OR n < :v", { ":v": 1 });
+    await expect(put("attribute_not_exists(session_id) OR n < :v", { ":v": 5 })).rejects.toSatisfy(
+      isConditionalCheckFailed,
+    );
+    await put("attribute_not_exists(session_id) OR n < :v", { ":v": 6 });
+    await expect(
+      put("attribute_exists(session_id) AND n < :v OR n > :w", { ":v": 1, ":w": 9 }),
+    ).rejects.toSatisfy(isConditionalCheckFailed);
+    await put("attribute_exists(session_id) AND n < :v OR n > :w", { ":v": 1, ":w": 4 });
   });
 });
 

@@ -5,7 +5,7 @@ import { createApp } from "../app";
 import { TABLES } from "../db/config";
 import type { Db } from "../db/client";
 import { createMemoryDb } from "../db/memory";
-import { boardName, getScore, putScore } from "../db/scores";
+import { boardName, getBestScore, getScore, putScore, submitScore } from "../db/scores";
 import { createSession } from "../db/sessions";
 import { getLoginRecord } from "../db/users";
 import { WITHDRAW_BATCH_PAUSE_MS, WITHDRAW_MAX_BATCHES } from "./withdraw";
@@ -111,6 +111,33 @@ describe("DELETE /me", () => {
     expect(t.hasUser("taro")).toBe(true);
     expect(t.scoreIds().filter((id) => id.startsWith("U1-"))).toEqual([]);
     expect(t.scoreIds().filter((id) => id.startsWith("U2-"))).toHaveLength(2);
+  });
+
+  it("#75 AC-3: 人ごとの最高点の行も、更新を重ねた後に全部消える。他人のは残る", async () => {
+    const t = setup();
+    const cookie = await t.register("Hanako");
+    await t.register("Taro");
+    const sub = (userId: string, board: string, score: number, i: number) =>
+      submitScore(t.memory, {
+        sessionId: `X${i}`,
+        board,
+        userId,
+        nameKey: userId === "U1" ? "hanako" : "taro",
+        score,
+        turns: 1,
+        log: [1, "t"],
+        createdAt: new Date(T0 + i),
+      });
+    const current = boardName("score_attack", RULE_VERSION);
+    await sub("U1", current, 5, 1);
+    await sub("U1", current, 9, 2);
+    await sub("U1", current, 7, 3);
+    await sub("U2", current, 4, 5);
+    expect(await getBestScore(t.memory, current, "U1")).toMatchObject({ score: 9 });
+    expect((await t.withdraw(cookie)).status).toBe(204);
+    expect(await getBestScore(t.memory, current, "U1")).toBeUndefined();
+    expect(await getBestScore(t.memory, current, "U2")).toMatchObject({ score: 4 });
+    expect(t.scoreIds()).toHaveLength(1);
   });
 
   it("AC-2: 退会後のログインと記録送信と退会の再実行が拒否される", async () => {

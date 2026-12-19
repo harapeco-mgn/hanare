@@ -1,5 +1,5 @@
 import { BatchWriteCommand, GetCommand, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
-import type { Db } from "./client";
+import { isConditionalCheckFailed, type Db } from "./client";
 import { RANKING_INDEX, TABLES } from "./config";
 import { makeRankKey } from "./rank-key";
 
@@ -8,6 +8,9 @@ export interface ScoreItem {
   board: string;
   rank_key: string;
   user_id: string;
+  // 人ごとの最高点の行(submitScore が書く)で、その点数を出したセッションの ID。
+  // この行の主キー session_id は bestKey(板 + 人)で、セッションの ID ではない。
+  source_session_id?: string;
   // 提出した人の users の主キー。ランキングが表示名を引くために刻む。
   // 無い行(この項目を足す前に作られたもの)は、ランキングから除外される。
   name_key?: string;
@@ -22,7 +25,78 @@ export function boardName(mode: string, ruleVersion: number): string {
   return `${mode}#v${ruleVersion}`;
 }
 
-// 失敗しても sessions 側は戻らない。markSubmitted との順序・失敗時の扱いは呼び出し側(#35)で設計する。
+// 人ごとの最高点の行の主キー。板と user_id から決まるので、同じ人・同じ板では常に同じ行になる。
+// user_id は乱数の ID で、表示名などの個人情報は含まない。板は版ごとに分かれる。
+export function bestKey(board: string, userId: string): string {
+  return `best#${board}#${userId}`;
+}
+
+export interface SubmitInput {
+  sessionId: string;
+  board: string;
+  userId: string;
+  nameKey: string;
+  score: number;
+  turns: number;
+  log: unknown[];
+  createdAt: Date;
+}
+
+// 提出された点数を「人ごとの最高点の行」に反映する(#75)。ランキングは 1 人 1 行になる。
+// 行は板と人ごとに 1 つ(bestKey)。行が無いか、今の点数より高いときだけ書く(条件付き書き込み 1 回)。
+// 同じ点数では書かない(先に出した日時が残る = 同点は先の人が上、という順序を保つ)。
+// 同時に 2 件来ても、条件は書き込みの時点で評価されるので、高い方が必ず残り、最高点は下がらない。
+// 書かなかった(最高点でなかった)ときは updated: false を返す。失敗ではない。
+// 条件に落ちた Put は GSI の書き込みを使わない。元テーブルの WCU は項目サイズ分消費しうる
+// (旧実装も全提出が Put だったので、悪化はしない)。
+// 最高点の更新は GSI のキー属性(rank_key)が変わるので、GSI 側は削除 + 追加の 2 回分になりうる
+// (GSI の WCU は 5。更新は点数が上がったときだけで、現状の規模では枠内)。
+// 失敗しても sessions 側は戻らない(呼び出し側の順序は routes/result.ts を参照)。
+export async function submitScore(
+  db: Db,
+  input: SubmitInput,
+): Promise<{ updated: boolean; item: ScoreItem }> {
+  const item: ScoreItem = {
+    session_id: bestKey(input.board, input.userId),
+    source_session_id: input.sessionId,
+    board: input.board,
+    rank_key: makeRankKey(input.score, input.createdAt.getTime()),
+    user_id: input.userId,
+    name_key: input.nameKey,
+    score: input.score,
+    turns: input.turns,
+    log: input.log,
+    created_at: input.createdAt.toISOString(),
+  };
+  try {
+    await db.send(
+      new PutCommand({
+        TableName: TABLES.scores,
+        Item: item,
+        ConditionExpression: "attribute_not_exists(session_id) OR #score < :score",
+        ExpressionAttributeNames: { "#score": "score" },
+        ExpressionAttributeValues: { ":score": input.score },
+      }),
+    );
+    return { updated: true, item };
+  } catch (e) {
+    if (isConditionalCheckFailed(e)) return { updated: false, item };
+    throw e;
+  }
+}
+
+// 人ごとの最高点の行を読む。無ければ undefined。
+export async function getBestScore(
+  db: Db,
+  board: string,
+  userId: string,
+): Promise<ScoreItem | undefined> {
+  return getScore(db, bestKey(board, userId));
+}
+
+// 1 提出 = 1 行の素の書き込み(#75 より前の形)。提出の経路では使わない(submitScore を使う)。
+// 旧形式の行(1 人に複数行)があっても、ランキングと退会が正しく扱えることを確かめるために残す。
+// markSubmitted との順序・失敗時の扱いは呼び出し側(#35)で設計する。
 export async function putScore(
   db: Db,
   input: {

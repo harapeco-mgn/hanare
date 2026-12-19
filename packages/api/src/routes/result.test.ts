@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../app";
 import { TABLES } from "../db/config";
 import { createMemoryDb } from "../db/memory";
-import { getScore, boardName } from "../db/scores";
+import { boardName, getBestScore, listRanking } from "../db/scores";
 import { createSession, getSession } from "../db/sessions";
 import { RECORD_MAX_LENGTH, RESULT_MAX_BODY_BYTES, replayRecord } from "./result";
 
@@ -11,6 +11,7 @@ const T0 = 1_800_000_000_000;
 const PW = "hunter2-hunter2";
 const KEY = new Uint8Array(32).fill(5);
 const SEED = 2894012345;
+const BOARD = boardName("score_attack", RULE_VERSION);
 
 // 空いている最初の区画へ案内し続け、n 手のあと時間切れ "t" で終える記録(ルールを通るもの)。
 function makeRecord(seed: number, n: number): Op[] {
@@ -28,6 +29,27 @@ function makeRecord(seed: number, n: number): Op[] {
       }
     }
     if (!moved) break;
+  }
+  if (state.ended === null) ops.push("t");
+  return ops;
+}
+
+// 点数が手数に応じて増える記録。隣り合いを避けて案内し、n 手のあと時間切れ "t" で終える。
+// 同じ (種, n) なら同じ記録・同じ点数になる。
+function safeRecord(seed: number, n: number): Op[] {
+  let state = createInitialState(seed);
+  const ops: Op[] = [];
+  while (ops.length < n && state.ended === null) {
+    let pick: number | undefined;
+    for (let slot = 0; slot < 9 && pick === undefined; slot++) {
+      const r = step(state, slot);
+      if (r.valid && r.state.ended === null) pick = slot;
+    }
+    const op: Op = pick ?? "w";
+    const r = step(state, op);
+    if (!r.valid) break;
+    state = r.state;
+    ops.push(op);
   }
   if (state.ended === null) ops.push("t");
   return ops;
@@ -97,9 +119,9 @@ describe("POST /sessions/:id/result", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(await res.json()).toEqual({ score: v.score, turns: v.turns });
-    const saved = await getScore(db, "S1");
+    const saved = await getBestScore(db, BOARD, "U1");
     expect(saved).toMatchObject({
-      session_id: "S1",
+      source_session_id: "S1",
       score: v.score,
       turns: v.turns,
       user_id: "U1",
@@ -109,6 +131,81 @@ describe("POST /sessions/:id/result", () => {
     expect(saved?.created_at).toBe(new Date(T0).toISOString());
     expect((await getSession(db, "S1"))?.status).toBe("submitted");
     expect((await getSession(db, "S1"))?.user_id).toBe("U1");
+  });
+
+  describe("#75: 人ごとの最高点だけが残る(種を固定)", () => {
+    const scoreOf = (seed: number, n: number): number => {
+      const v = verifyRecord(seed, safeRecord(seed, n));
+      if (!v.ok) throw new Error("fixture");
+      return v.score;
+    };
+
+    it("提出ごとに 200 を返し、行は 1 つで、最高点が残る。低い点・同点では行がそのまま", async () => {
+      const { db, loginAs, newSession, submit, clock, scoreCount } = setup();
+      const cookie = await loginAs("Hanako");
+      // 最高点が更新される → 低い点 → さらに高い → 同点(同じ記録をもう一度)→ 低い点。
+      const plan = [
+        { seed: SEED, n: 6 },
+        { seed: SEED, n: 2 },
+        { seed: SEED, n: 20 },
+        { seed: SEED, n: 20 },
+        { seed: 11, n: 10 },
+      ];
+      expect(plan.map((p) => scoreOf(p.seed, p.n))).toEqual([5, 0, 17, 17, 9]);
+      let best = -1;
+      let i = 0;
+      for (const p of plan) {
+        const id = `P${i++}`;
+        await newSession(id, p.seed);
+        clock.ms += 1000;
+        const before = await getBestScore(db, BOARD, "U1");
+        const res = await submit(id, cookie, { record: safeRecord(p.seed, p.n) });
+        expect(res.status).toBe(200);
+        const score = scoreOf(p.seed, p.n);
+        expect(await res.json()).toMatchObject({ score });
+        const after = await getBestScore(db, BOARD, "U1");
+        if (score > best) {
+          best = score;
+          expect(after?.source_session_id).toBe(id);
+        } else {
+          expect(after).toEqual(before);
+        }
+        expect(after?.score).toBe(best);
+        expect(scoreCount()).toBe(1);
+      }
+      expect(best).toBe(17);
+      expect((await getBestScore(db, BOARD, "U1"))?.source_session_id).toBe("P2");
+      expect((await listRanking(db, BOARD, 10)).map((r) => r.score)).toEqual([17]);
+    });
+
+    it("低い点が後から来ても最高点は下がらない。最高点でない提出もセッションは submitted", async () => {
+      const { db, loginAs, newSession, submit, lines } = setup();
+      const cookie = await loginAs("Hanako");
+      await newSession("HI");
+      await newSession("LO");
+      expect((await submit("HI", cookie, { record: safeRecord(SEED, 20) })).status).toBe(200);
+      expect((await submit("LO", cookie, { record: safeRecord(SEED, 6) })).status).toBe(200);
+      expect((await getBestScore(db, BOARD, "U1"))?.score).toBe(scoreOf(SEED, 20));
+      expect((await getSession(db, "LO"))?.status).toBe("submitted");
+      expect((await submit("LO", cookie, { record: safeRecord(SEED, 6) })).status).toBe(409);
+      const accepted = lines.filter((l) => l.includes("result_accepted"));
+      expect(accepted).toHaveLength(2);
+      expect(accepted[0]).toContain('"best":true');
+      expect(accepted[1]).toContain('"best":false');
+    });
+
+    it("人ごとに別の行。2 人が同じ点数なら先に出した人が上", async () => {
+      const { db, loginAs, newSession, submit, clock, scoreCount } = setup();
+      const a = await loginAs("Hanako");
+      const b = await loginAs("Taro");
+      await newSession("A");
+      await newSession("B");
+      expect((await submit("A", a, { record: RECORD })).status).toBe(200);
+      clock.ms += 5000;
+      expect((await submit("B", b, { record: RECORD })).status).toBe(200);
+      expect(scoreCount()).toBe(2);
+      expect((await listRanking(db, BOARD, 10)).map((r) => r.user_id)).toEqual(["U1", "U2"]);
+    });
   });
 
   it("再生結果の点数を固定値でも確かめる(種と記録を固定)", () => {
@@ -128,8 +225,8 @@ describe("POST /sessions/:id/result", () => {
     await newSession("S1");
     const res = await submit("S1", cookie, { record: RECORD, rule_version: 999 });
     expect(res.status).toBe(200);
-    expect((await getScore(db, "S1"))?.board).toBe(boardName("score_attack", RULE_VERSION));
-    expect((await getScore(db, "S1"))?.board).toBe(`score_attack#v${RULE_VERSION}`);
+    expect((await getBestScore(db, BOARD, "U1"))?.board).toBe(BOARD);
+    expect((await getBestScore(db, BOARD, "U1"))?.board).toBe(`score_attack#v${RULE_VERSION}`);
     expect(scoreCount()).toBe(1);
   });
 
@@ -302,7 +399,7 @@ describe("POST /sessions/:id/result", () => {
       expect((await submit("S1", a, { record: RECORD })).status).toBe(200);
       expect((await submit("S1", b, { record: RECORD })).status).toBe(409);
       expect(scoreCount()).toBe(1);
-      expect((await getScore(db, "S1"))?.user_id).toBe("U1");
+      expect((await getBestScore(db, BOARD, "U1"))?.user_id).toBe("U1");
     });
 
     it("user_id が他人に刻まれた playing のセッションは、前置きの検査でも弾く", async () => {
