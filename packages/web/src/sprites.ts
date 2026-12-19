@@ -33,6 +33,11 @@ const LOOKS: Readonly<Record<VisitorKind, Look>> = {
   careful: { coat: "#4a7ab8", hair: "#5a3d2b", accent: "#3c4a5a" },
 };
 
+/** 種類を足したのに見た目を足し忘れると、型エラーになる。 */
+function unreachable(kind: never): never {
+  throw new Error(`見た目が無い種類: ${String(kind)}`);
+}
+
 function paletteOf(kind: VisitorKind): (string | null)[] {
   const look = LOOKS[kind];
   return [
@@ -142,6 +147,8 @@ function side(kind: VisitorKind, legs: Legs = "stand"): Sprite {
       c.rect(fx - 2, fy - 23, 7, 2, ACCENT); // 目深にかぶった帽子
       c.rect(fx - 3, fy - 17, 8, 1, ACCENT); // えりを立てて首をすくめる
       break;
+    default:
+      return unreachable(kind);
   }
   return c.done(paletteOf(kind));
 }
@@ -200,6 +207,8 @@ function leave(kind: VisitorKind, legs: Legs): Sprite {
       c.rect(fx - 2, fy - 23, 7, 2, ACCENT); // 目深にかぶった帽子
       c.rect(fx - 3, fy - 17, 8, 1, ACCENT); // えりを立てて首をすくめる
       break;
+    default:
+      return unreachable(kind);
   }
   return c.done([...paletteOf(kind), ...BOUQUET_COLORS]);
 }
