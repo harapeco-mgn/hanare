@@ -142,7 +142,8 @@ function test(op: string, actual: unknown, expected: unknown): boolean {
 const TERM = /^(\S+?)\s*(<>|<=|>=|=|<|>)\s*(:\w+)$/;
 
 // 使っている範囲の ConditionExpression だけを解釈する:
-//   attribute_not_exists(x) / attribute_exists(x) / a <op> :v を AND でつないだもの。
+//   attribute_not_exists(x) / attribute_exists(x) / a <op> :v を AND / OR でつないだもの
+//   (括弧なし。AND が OR より強く結び付く)。
 function checkCondition(
   expr: string | undefined,
   item: Item | undefined,
@@ -150,6 +151,10 @@ function checkCondition(
   values: Values,
 ): boolean {
   if (!expr) return true;
+  return expr.split(/\s+OR\s+/).some((group) => checkAnd(group, item, names, values));
+}
+
+function checkAnd(expr: string, item: Item | undefined, names: Names, values: Values): boolean {
   return expr.split(/\s+AND\s+/).every((term) => {
     const fn = /^attribute_(not_exists|exists)\((\S+)\)$/.exec(term.trim());
     if (fn) {

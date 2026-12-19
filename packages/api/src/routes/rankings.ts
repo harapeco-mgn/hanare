@@ -13,7 +13,7 @@ export interface RankingsDeps {
 
 // 返す件数の上限。クエリでは変えられない(読み取り量を呼び出し側に決めさせない)。
 export const RANKING_SIZE = 20;
-// 除外される行(退会済み・同名の取り直し・name_key の無い古い行)を補うため、上限の倍まで読む。
+// 除外される行(退会済み・同名の取り直し・name_key の無い古い行・同じ人の 2 行目)を補うため、上限の倍まで読む。
 // 倍でも足りないほど除外が続く場合は、件数が上限を下回ったまま返す(許容)。
 export const RANKING_FETCH = RANKING_SIZE * 2;
 // 応答のキャッシュ。users の読み取り容量(5 RCU)は小さく、1 回で最大 RANKING_FETCH 件を読むため、
@@ -59,11 +59,15 @@ export function mountRankings(app: Hono, deps: RankingsDeps): void {
       rows.flatMap((r) => (typeof r.name_key === "string" ? [r.name_key] : [])),
     );
     const entries: RankingEntry[] = [];
+    // 1 人 1 行は書き込み側(submitScore)で保証する。念のため読む側でも、同じ人は最初(最高点)の 1 行だけ採る。
+    const seen = new Set<string>();
     for (const r of rows) {
       if (entries.length >= RANKING_SIZE) break;
       if (typeof r.name_key !== "string") continue;
       const u = users.get(r.name_key);
       if (u === undefined || u.user_id !== r.user_id) continue;
+      if (seen.has(r.user_id)) continue;
+      seen.add(r.user_id);
       entries.push({ rank: entries.length + 1, name: u.display_name, score: r.score });
     }
     logEvent(deps.log, "info", "rankings_read", { rows: rows.length, entries: entries.length });
