@@ -51,3 +51,20 @@ export class Canvas {
     return { width: this.width, height: this.height, palette, pixels: [...this.pixels] };
   }
 }
+
+const mirrored = new WeakMap<Sprite, Sprite>();
+
+/** 左右を入れ替えた絵(左へ歩く人用)。同じ絵からは同じ物を返す。 */
+export function mirror(sprite: Sprite): Sprite {
+  let out = mirrored.get(sprite);
+  if (out === undefined) {
+    const pixels: number[] = [];
+    for (let y = 0; y < sprite.height; y++) {
+      for (let x = sprite.width - 1; x >= 0; x--)
+        pixels.push(sprite.pixels[y * sprite.width + x] as number);
+    }
+    out = { ...sprite, pixels };
+    mirrored.set(sprite, out);
+  }
+  return out;
+}

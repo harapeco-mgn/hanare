@@ -1,23 +1,21 @@
 import type { Box } from "./layout";
 import {
+  DEFAULT_LAYOUT,
   ROAD_COLOR,
-  ROAD_TOP,
   HUD_H,
   HUD_W,
-  SCENE_H,
-  SCENE_W,
-  SLOT_TOP,
   boxOf,
   PERSON_DY,
   centerX,
   flowerOf,
   groundColor,
+  type Layout,
 } from "./layout";
 import { DOT_COUNT, type BubbleState, type Shift } from "./effects";
 import type { BubbleLook } from "./emphasis";
 import type { Figure } from "./people";
 import type { Painter, Point, TextStyle } from "./painter";
-import type { Sprite } from "./sprite";
+import { mirror, type Sprite } from "./sprite";
 import { sprites } from "./sprites";
 import type { Badge, SlotView, View } from "./view";
 import { texts } from "./texts";
@@ -67,6 +65,11 @@ function drawFlowers(painter: Painter, box: Box, slot: number, front: boolean): 
 
 /** 人の絵。歩きは右向きの2コマ、振り向く前の肩をすくめた姿、正面。 */
 function spriteOf(figure: Figure): Sprite {
+  const sprite = plainSpriteOf(figure);
+  return figure.flip === true ? mirror(sprite) : sprite;
+}
+
+function plainSpriteOf(figure: Figure): Sprite {
   switch (figure.look) {
     case "walk0":
       return sprites.walk[figure.kind][0];
@@ -86,10 +89,13 @@ function spriteOf(figure: Figure): Sprite {
 }
 
 /** 動かない(歩きのない)ときの人。区画にいる人を、そのまま区画の中に立たせる。 */
-export function settledFigures(slots: readonly SlotView[]): readonly Figure[] {
+export function settledFigures(
+  slots: readonly SlotView[],
+  layout: Layout = DEFAULT_LAYOUT,
+): readonly Figure[] {
   return slots.flatMap((s): Figure[] => {
     if (s.kind === null) return [];
-    const box = boxOf(s.slot);
+    const box = boxOf(s.slot, layout);
     return [
       {
         slot: s.slot,
@@ -118,13 +124,18 @@ function shifted(painter: Painter, dx: number, dy: number): Painter {
   };
 }
 
-function drawSlot(painter: Painter, view: SlotView, inside: readonly Figure[]): void {
-  const box = boxOf(view.slot);
+function drawSlot(
+  painter: Painter,
+  view: SlotView,
+  inside: readonly Figure[],
+  layout: Layout,
+): void {
+  const box = boxOf(view.slot, layout);
   painter.polygon(rectPoints(box.x, box.y, box.w, box.h), groundColor(view.slot));
   const drawPeople = (): void => {
     for (const f of inside) painter.sprite(spriteOf(f), f.x, f.y);
   };
-  if (view.slot === 8) {
+  if (view.slot === layout.boxes.length - 1) {
     painter.sprite(sprites.greenhouse, box.x, box.y);
     drawPeople();
     painter.sprite(sprites.greenhouseFront, box.x, box.y + GREENHOUSE_FRONT_DY);
@@ -164,6 +175,8 @@ export interface SceneFx {
   readonly look?: BubbleLook;
   /** 区画ごとの絵のずれ。 */
   readonly shifts?: Readonly<Record<number, Shift>>;
+  /** ステージの配置。省くと 1 列 8 区画(従来の絵)。 */
+  readonly layout?: Layout;
 }
 
 /** 道と区画。区画ごとに、地面 → 奥の花 → 人 → 手前の花の順。人のいない花畑(タイトルの背景)にも使う。 */
@@ -172,15 +185,23 @@ export function renderField(
   slots: readonly SlotView[],
   figures: readonly Figure[] = [],
   shifts: Readonly<Record<number, Shift>> = {},
+  layout: Layout = DEFAULT_LAYOUT,
 ): void {
-  painter.polygon(rectPoints(0, 0, SCENE_W, SCENE_H), SCENE_BG);
-  painter.polygon(rectPoints(0, ROAD_TOP, SCENE_W, SCENE_H - ROAD_TOP), ROAD_COLOR);
+  painter.polygon(rectPoints(0, 0, layout.sceneW, layout.sceneH), SCENE_BG);
+  painter.polygon(
+    rectPoints(0, layout.roadTop, layout.sceneW, layout.sceneH - layout.roadTop),
+    ROAD_COLOR,
+  );
+  for (const path of layout.paths) {
+    painter.polygon(rectPoints(path.x, path.y, path.w, path.h), ROAD_COLOR);
+  }
   for (const slot of slots) {
     const shift = shifts[slot.slot] ?? { dx: 0, dy: 0 };
     drawSlot(
       shifted(painter, shift.dx, shift.dy),
       slot,
       figures.filter((f) => f.slot === slot.slot && f.layer === "slot"),
+      layout,
     );
   }
 }
@@ -202,9 +223,10 @@ function drawBubble(
   slot: number,
   bubble: BubbleState | undefined,
   look: BubbleLook | undefined,
+  layout: Layout,
 ): void {
-  const x = centerX(slot) - 10;
-  const y = SLOT_TOP - 1;
+  const x = centerX(slot, layout) - 10;
+  const y = boxOf(slot, layout).y - 1;
   const complete = bubble === undefined || (bubble.dots >= DOT_COUNT && bubble.scale === 1);
   if (look === undefined && complete) {
     painter.sprite(sprites.bubble, x, y);
@@ -225,12 +247,13 @@ function drawBubble(
 }
 
 /**
- * 道と区画8つと温室。道の上の人は区画より手前に描く。吹き出しと頭上の表示は最後。
+ * 道と区画と温室。道の上の人は区画より手前に描く。吹き出しと頭上の表示は最後。
  * 暗転の濃さが 0 より大きいとき、最後に画面全体を覆う。
  */
 export function renderScene(painter: Painter, view: View, darkness = 0, fx: SceneFx = {}): void {
-  const figures = fx.figures ?? settledFigures(view.slots);
-  renderField(painter, view.slots, figures, fx.shifts);
+  const layout = fx.layout ?? DEFAULT_LAYOUT;
+  const figures = fx.figures ?? settledFigures(view.slots, layout);
+  renderField(painter, view.slots, figures, fx.shifts, layout);
   // 道の上は、歩く人 → 帰る人の順(帰る人は一段手前の道を通る)。
   const leaving = (f: Figure): boolean => f.look === "leave0" || f.look === "leave1";
   for (const f of figures)
@@ -238,13 +261,13 @@ export function renderScene(painter: Painter, view: View, darkness = 0, fx: Scen
   for (const f of figures)
     if (f.layer === "road" && leaving(f)) painter.sprite(spriteOf(f), f.x, f.y);
   for (const slot of view.slots) {
-    if (slot.turned) drawBubble(painter, slot.slot, fx.bubble, fx.look);
+    if (slot.turned) drawBubble(painter, slot.slot, fx.bubble, fx.look, layout);
   }
   for (const f of figures) {
     const badge = f.live ? (view.slots[f.slot]?.badge ?? null) : null;
     if (badge !== null) drawBadge(painter, badge, f.x + 16, f.y - 28);
   }
-  drawVeil(painter, SCENE_W, SCENE_H, darkness);
+  drawVeil(painter, layout.sceneW, layout.sceneH, darkness);
 }
 
 /** 受付の人、次に来る3人、制限時間。 */

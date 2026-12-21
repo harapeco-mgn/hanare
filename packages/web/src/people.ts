@@ -1,6 +1,6 @@
 import type { Occupancy, VisitorKind } from "@hanare/rules";
 import type { Pose } from "./effects";
-import { PERSON_DY, SLOT_ENTER_Y, boxOf } from "./layout";
+import { DEFAULT_LAYOUT, PERSON_DY, boxOf, enterY, type Layout } from "./layout";
 import { exitDurationMs, exitPosition, walkDurationMs, walkPosition } from "./walk";
 
 /** 歩いている人、または区画にいる人。 */
@@ -107,6 +107,8 @@ export interface Figure {
   readonly look: Look;
   /** 帰っていない(頭上の表示を出す)。 */
   readonly live: boolean;
+  /** 左へ歩いている間だけ立てる(絵を左右反転する)。右向き・立ち止まりでは付けない。 */
+  readonly flip?: true;
 }
 
 export interface Reveal {
@@ -119,25 +121,27 @@ export function figuresAt(
   walkers: readonly Walker[],
   nowMs: number,
   reveal: Reveal | null,
+  layout: Layout = DEFAULT_LAYOUT,
 ): readonly Figure[] {
   return walkers.map((w): Figure => {
     const live = w.leftMs === null;
     if (w.leftMs !== null) {
       const elapsed = exitElapsed(w, nowMs);
       if (elapsed >= 0) {
-        const out = exitPosition(w.slot, elapsed);
+        const out = exitPosition(w.slot, elapsed, layout);
         return {
           slot: w.slot,
           kind: w.kind,
           x: out.x,
           y: out.y,
-          layer: out.y <= SLOT_ENTER_Y ? "slot" : "road",
+          layer: out.y <= enterY(w.slot, layout) ? "slot" : "road",
           look: out.frame === 0 ? "leave0" : "leave1",
           live,
+          ...(out.flip ? { flip: true as const } : {}),
         };
       }
     }
-    const pose = walkPosition(w.slot, nowMs - w.startMs);
+    const pose = walkPosition(w.slot, nowMs - w.startMs, layout);
     const arrived = nowMs >= w.arriveMs;
     if (!arrived) {
       return {
@@ -148,9 +152,10 @@ export function figuresAt(
         layer: pose.onRoad ? "road" : "slot",
         look: pose.frame === 0 ? "walk0" : "walk1",
         live,
+        ...(pose.flip ? { flip: true as const } : {}),
       };
     }
-    const box = boxOf(w.slot);
+    const box = boxOf(w.slot, layout);
     const look: Look = live && reveal !== null && reveal.slot === w.slot ? reveal.pose : "side";
     return {
       slot: w.slot,

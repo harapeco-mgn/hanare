@@ -50,6 +50,11 @@
         gap: 4px 12px;
         min-height: 44px;
       }
+      /* 「待たせる」の誤タップを避けるため、ステージの「スコアアタック」は操作行の左端へ離す。 */
+      #to-attack-bar {
+        order: -1;
+        margin-right: auto;
+      }
       [data-stage="title"] #hud,
       [data-stage="title"] #bar {
         visibility: hidden;
@@ -121,6 +126,22 @@
       button:disabled,
       button[aria-disabled="true"] {
         opacity: 0.4;
+      }
+      /* 並びは、はじめる → ステージ → ほかのボタン。 */
+      #title .panel > button {
+        order: 2;
+      }
+      #title #start {
+        order: 0;
+      }
+      #title #stage-list {
+        order: 1;
+      }
+      #stage-list {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
       }
       #actions {
         display: flex;
@@ -274,6 +295,7 @@
       <div id="bar">
         <button id="wait" type="button"></button>
         <button id="mute-bar" type="button" aria-pressed="false"></button>
+        <button id="to-attack-bar" type="button" hidden></button>
       </div>
       <div id="scroller"><canvas id="scene"></canvas></div>
     </main>
@@ -284,6 +306,7 @@
         </h1>
         <p id="title-sub"></p>
         <p id="title-best" hidden></p>
+        <div id="stage-list"></div>
         <button id="start" type="button"></button>
         <button id="mute-title" type="button" aria-pressed="false"></button>
         <button id="account-title" type="button" class="account-open"></button>
@@ -299,7 +322,10 @@
         <span id="best-updated" hidden></span>
         <span id="submit-note" hidden></span>
         <div id="actions">
+          <button id="next" type="button" aria-disabled="true" hidden></button>
           <button id="again" type="button" aria-disabled="true"></button>
+          <button id="to-attack" type="button" aria-disabled="true" hidden></button>
+          <button id="to-title" type="button" aria-disabled="true" class="link-button"></button>
           <button id="share" type="button" aria-disabled="true" hidden></button>
           <button id="mute-result" type="button" aria-pressed="false"></button>
           <button id="account-result" type="button" class="account-open"></button>
