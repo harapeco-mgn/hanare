@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/lambda.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/lambda.mjs",
+    "build": "node build.mjs",
     "dev": "esbuild dev/local.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/local.mjs && node dist/local.mjs",
     "test": "vitest run --root ../.. packages/api",
     "typecheck": "tsc -p tsconfig.json"
