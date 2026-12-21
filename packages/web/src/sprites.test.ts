@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { VISITOR_KINDS } from "@hanare/rules";
-import { Canvas, fromRows, toRgba, type Sprite } from "./sprite";
+import { Canvas, fromRows, mirror, toRgba, type Sprite } from "./sprite";
 import { sprites } from "./sprites";
 
 const all: [string, Sprite][] = [
@@ -248,5 +248,16 @@ describe("変換", () => {
   it("描き手は、後から描いたものが上に重なり、はみ出しは切り捨てる", () => {
     const c = new Canvas(3, 2).rect(0, 0, 2, 2, 1).rect(1, 0, 5, 1, 2).rect(-1, 1, 2, 5, 3);
     expect(c.done([null, "#111111", "#222222", "#333333"]).pixels).toEqual([1, 2, 2, 3, 1, 0]);
+  });
+});
+
+describe("左右反転(左へ歩く人)", () => {
+  it("反転すると各行が左右逆になり、2 回反転すると元に戻る。同じ絵からは同じ物", () => {
+    const s = fromRows(["12.", "..3"], [null, "#111111", "#222222", "#333333"]);
+    const m = mirror(s);
+    expect(m.width).toBe(3);
+    expect(m.pixels).toEqual([0, 2, 1, 3, 0, 0]);
+    expect(mirror(s)).toBe(m);
+    expect(mirror(m).pixels).toEqual(s.pixels);
   });
 });

@@ -17,6 +17,7 @@ import {
 
 describe("遊び方とステージの順", () => {
   it("ステージは 1 → 2 → 3 の順に進み、最後の次はない", () => {
+    expect(nextStage("unknown" as never)).toBeNull();
     expect(nextStage("line8")).toBe("line5");
     expect(nextStage("line5")).toBe("ring6");
     expect(nextStage("ring6")).toBeNull();

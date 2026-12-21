@@ -15,7 +15,7 @@ import { DOT_COUNT, type BubbleState, type Shift } from "./effects";
 import type { BubbleLook } from "./emphasis";
 import type { Figure } from "./people";
 import type { Painter, Point, TextStyle } from "./painter";
-import type { Sprite } from "./sprite";
+import { mirror, type Sprite } from "./sprite";
 import { sprites } from "./sprites";
 import type { Badge, SlotView, View } from "./view";
 import { texts } from "./texts";
@@ -65,6 +65,11 @@ function drawFlowers(painter: Painter, box: Box, slot: number, front: boolean): 
 
 /** 人の絵。歩きは右向きの2コマ、振り向く前の肩をすくめた姿、正面。 */
 function spriteOf(figure: Figure): Sprite {
+  const sprite = plainSpriteOf(figure);
+  return figure.flip === true ? mirror(sprite) : sprite;
+}
+
+function plainSpriteOf(figure: Figure): Sprite {
   switch (figure.look) {
     case "walk0":
       return sprites.walk[figure.kind][0];

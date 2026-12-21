@@ -23,7 +23,14 @@ describe("ステージの配線(main.ts)", () => {
 
   it("ステージの遊びは、ランキングの種(ranked.take)を使わない", () => {
     const seedFn = main.slice(main.indexOf("new Game("), main.indexOf("(state, record)"));
-    expect(seedFn).toMatch(/mode\.kind === "attack" \? ranked\.take\(forced\)/);
+    expect(seedFn).toMatch(/mode\.kind !== "attack"\) return randomSeed\(\)/);
+    // ?seed= の消費(firstSeed = null)は、ステージを分けたあとにだけある。
+    expect(seedFn.indexOf("firstSeed = null")).toBeGreaterThan(seedFn.indexOf("randomSeed()"));
+    expect(seedFn).toMatch(/ranked\.take\(forced\)/);
+  });
+
+  it("クリア後に「次へ」が出るときは、フォーカスを「次へ」に置く", () => {
+    expect(main).toMatch(/\(nextButton\.hidden \? againButton : nextButton\)\.focus\(\)/);
   });
 
   it("クリア済みはこの端末に残すだけ(API の client を渡さない)", () => {
@@ -48,6 +55,7 @@ describe("区画の数をハードコードしない", () => {
 
   it("index.html に、ステージの選び・次へ・戻るがある", () => {
     const h = Object.values(html as Record<string, string>)[0] ?? "";
+    expect(h).toMatch(/#to-attack-bar\s*\{[^}]*margin-right:\s*auto/);
     for (const id of ["stage-list", "next", "to-attack", "to-attack-bar", "to-title"]) {
       expect(h).toContain(`id="${id}"`);
     }

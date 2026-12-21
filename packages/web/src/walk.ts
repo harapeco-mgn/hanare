@@ -14,6 +14,8 @@ export interface WalkPose {
   readonly onRoad: boolean;
   /** 歩きの2コマのどちらか。 */
   readonly frame: 0 | 1;
+  /** 左へ進んでいる(絵を左右反転して、進む向きを向かせる)。 */
+  readonly flip: boolean;
 }
 
 /**
@@ -73,6 +75,7 @@ export function walkPosition(
     arrived,
     onRoad: !arrived && y > enterY(place, layout),
     frame,
+    flip: !arrived && l.sideDir === -1 && dots > l.across + l.up,
   };
 }
 
@@ -119,6 +122,8 @@ export interface ExitPose {
   readonly done: boolean;
   /** 脚の2コマのどちらか。 */
   readonly frame: 0 | 1;
+  /** 左へ進んでいる(絵を左右反転して、進む向きを向かせる)。 */
+  readonly flip: boolean;
 }
 
 /**
@@ -133,7 +138,7 @@ export function exitPosition(
   const t = clean(elapsedMs);
   const l = exitLegs(place, layout);
   if (t >= exitDurationMs(place, layout)) {
-    return { x: layout.sceneW, y: layout.exitY, done: true, frame: 0 };
+    return { x: layout.sceneW, y: layout.exitY, done: true, frame: 0, flip: false };
   }
   const dots = (t / 1000) * WALK_SPEED;
   const x =
@@ -141,5 +146,11 @@ export function exitPosition(
       ? l.x + l.sideDir * dots
       : Math.min(l.lane + Math.max(0, dots - l.side - l.down), layout.sceneW - 1e-6);
   const y = Math.min(layout.exitY, l.startY + Math.min(Math.max(0, dots - l.side), l.down));
-  return { x, y, done: false, frame: (Math.floor(t / STEP_MS) % 2) as 0 | 1 };
+  return {
+    x,
+    y,
+    done: false,
+    frame: (Math.floor(t / STEP_MS) % 2) as 0 | 1,
+    flip: l.sideDir === -1 && dots < l.side,
+  };
 }

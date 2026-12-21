@@ -107,6 +107,8 @@ export interface Figure {
   readonly look: Look;
   /** 帰っていない(頭上の表示を出す)。 */
   readonly live: boolean;
+  /** 左へ歩いている間だけ立てる(絵を左右反転する)。右向き・立ち止まりでは付けない。 */
+  readonly flip?: true;
 }
 
 export interface Reveal {
@@ -135,6 +137,7 @@ export function figuresAt(
           layer: out.y <= enterY(w.slot, layout) ? "slot" : "road",
           look: out.frame === 0 ? "leave0" : "leave1",
           live,
+          ...(out.flip ? { flip: true as const } : {}),
         };
       }
     }
@@ -149,6 +152,7 @@ export function figuresAt(
         layer: pose.onRoad ? "road" : "slot",
         look: pose.frame === 0 ? "walk0" : "walk1",
         live,
+        ...(pose.flip ? { flip: true as const } : {}),
       };
     }
     const box = boxOf(w.slot, layout);

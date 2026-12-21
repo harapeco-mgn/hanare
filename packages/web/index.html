@@ -50,6 +50,11 @@
         gap: 4px 12px;
         min-height: 44px;
       }
+      /* 「待たせる」の誤タップを避けるため、ステージの「スコアアタック」は操作行の左端へ離す。 */
+      #to-attack-bar {
+        order: -1;
+        margin-right: auto;
+      }
       [data-stage="title"] #hud,
       [data-stage="title"] #bar {
         visibility: hidden;

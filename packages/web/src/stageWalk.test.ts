@@ -126,3 +126,84 @@ describe("ステージごとの歩き(見た目だけ)", () => {
     }
   });
 });
+
+describe("左へ歩く人は、進む向きを向く(絵を左右反転)", () => {
+  const sample = (total: number): number[] =>
+    Array.from({ length: 41 }, (_, i) => (total * i) / 40);
+
+  for (const id of STAGE_IDS) {
+    const layout = LAYOUTS[id];
+    layout.boxes.forEach((box, place) => {
+      const lane = layout.laneX[place] as number;
+      // 入るときは通り道から区画へ、出るときは区画から通り道へ、横に歩く。
+      const entersLeft = box.x < lane;
+      const exitsLeft = box.x > lane;
+
+      it(`${id}: 区画${place}へ入る人の反転は、区画が通り道の左にあるときの最後の横歩きだけ`, () => {
+        const total = walkDurationMs(place, layout);
+        const poses = sample(total).map((t) => walkPosition(place, t, layout));
+        expect(poses.some((p) => p.flip)).toBe(entersLeft);
+        // 着いたら右向きに戻る。
+        expect(walkPosition(place, total, layout).flip).toBe(false);
+        // 反転している間は、左へだけ進む。
+        poses.forEach((p, i) => {
+          const q = poses[i + 1];
+          if (p.flip && q !== undefined) expect(q.x).toBeLessThanOrEqual(p.x);
+        });
+      });
+
+      it(`${id}: 区画${place}から出る人の反転は、区画が通り道の右にあるときの最初の横歩きだけ`, () => {
+        const total = exitDurationMs(place, layout);
+        const poses = sample(total).map((t) => exitPosition(place, t, layout));
+        expect(poses.some((p) => p.flip)).toBe(exitsLeft);
+        expect(exitPosition(place, total, layout).flip).toBe(false);
+        // 反転は最初の連続した区間だけ(道を右へ歩くころには戻っている)。
+        const firstOff = poses.findIndex((p) => !p.flip);
+        expect(poses.slice(firstOff).some((p) => p.flip)).toBe(false);
+      });
+    });
+  }
+
+  it("ring6: 左の区画(0・4・5)は入るとき、右の区画(1・2・3)は出るときだけ、左へ歩くので反転する", () => {
+    const layout = LAYOUTS.ring6;
+    const dur = (s: number): number => walkDurationMs(s, layout);
+    const exit = (s: number): number => exitDurationMs(s, layout);
+    const flipsOf = (place: number): { entering: boolean; leaving: boolean } => {
+      const w = new Walkers();
+      const occ = Array.from({ length: layout.boxes.length }, (_, i) =>
+        i === place ? { kind: "worker" as const, turnsLeft: 3 } : null,
+      );
+      w.sync(occ, 0, dur, exit);
+      const total = dur(place);
+      const entering = sample(total).some((t) =>
+        figuresAt(w.visible(t), t, null, layout).some((f) => f.flip === true),
+      );
+      w.sync(
+        occ.map(() => null),
+        total,
+        dur,
+        exit,
+      );
+      const leaving = sample(exit(place)).some((d) =>
+        figuresAt(w.visible(total + d), total + d, null, layout).some((f) => f.flip === true),
+      );
+      return { entering, leaving };
+    };
+    for (const place of [0, 4, 5])
+      expect(flipsOf(place), `区画${place}`).toEqual({ entering: true, leaving: false });
+    for (const place of [1, 2, 3])
+      expect(flipsOf(place), `区画${place}`).toEqual({ entering: false, leaving: true });
+  });
+
+  it("1 列の配置では、誰も反転しない(従来の見た目のまま)", () => {
+    for (const id of ["line8", "line5"] as const) {
+      const layout = LAYOUTS[id];
+      layout.boxes.forEach((_, place) => {
+        for (const t of sample(walkDurationMs(place, layout)))
+          expect(walkPosition(place, t, layout).flip).toBe(false);
+        for (const t of sample(exitDurationMs(place, layout)))
+          expect(exitPosition(place, t, layout).flip).toBe(false);
+      });
+    }
+  });
+});

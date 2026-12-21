@@ -6,7 +6,7 @@ import { EMPHASIS_COLOR, bubbleLook } from "./emphasis";
 import { Game } from "./progress";
 import { renderHud, renderScene, type SceneFx } from "./scene";
 import { Session } from "./session";
-import type { Sprite } from "./sprite";
+import { mirror, type Sprite } from "./sprite";
 import { sprites } from "./sprites";
 import { buildView } from "./view";
 
@@ -258,6 +258,20 @@ describe("歩きの描画", () => {
     if (walker?.t !== "sprite") throw new Error("絵ではない");
     expect([walker.x, walker.y]).toEqual([0, 79]);
     expect(indexOfSprite(calls, sprites.side.worker)).toBe(-1);
+  });
+
+  it("左へ歩く人(flip)は、左右反転した絵で描く。flip がなければ従来の絵", () => {
+    const g = playing(5);
+    const [base] = g.figures();
+    if (base === undefined) throw new Error("人がいない");
+    const plain = draw(g, { figures: [base] });
+    expect(indexOfSprite(plain, sprites.walk.worker[0])).toBeGreaterThan(-1);
+    const flipped = draw(g, { figures: [{ ...base, flip: true }] });
+    expect(indexOfSprite(flipped, sprites.walk.worker[0])).toBe(-1);
+    const drawn = flipped.find(
+      (c) => c.t === "sprite" && c.sprite === mirror(sprites.walk.worker[0]),
+    );
+    expect(drawn).toBeDefined();
   });
 
   it("道の色の帯が区画の手前(下)にある", () => {

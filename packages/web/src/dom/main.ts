@@ -91,11 +91,12 @@ const ranked = new RankedSource(
 );
 const game = new Game(
   (mode) => {
+    setSubmit(null);
+    // ステージの遊びは、ランキングの種も ?seed= も使わない(消費しないので、スコアアタックで効く)。
+    if (mode.kind !== "attack") return randomSeed();
     const forced = firstSeed;
     firstSeed = null;
-    setSubmit(null);
-    // ステージの遊びは、ランキングの種を使わない(受け取った種を消費せず、記録も送らない)。
-    return mode.kind === "attack" ? ranked.take(forced) : (forced ?? randomSeed());
+    return ranked.take(forced);
   },
   (state, record) => {
     if (state.stage !== undefined) {
@@ -245,7 +246,8 @@ function syncResult(motion: boolean): void {
     showResult();
     result.hidden = false;
     resultShown = true;
-    againButton.focus();
+    // クリアして次のステージがあるときは、次へ進む「次へ」に置く。
+    (nextButton.hidden ? againButton : nextButton).focus();
   }
   for (const button of [againButton, shareButton, nextButton, toAttackButton, toTitleButton]) {
     button.setAttribute("aria-disabled", String(!timing.againEnabled));

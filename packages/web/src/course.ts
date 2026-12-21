@@ -27,8 +27,9 @@ export function sameMode(a: Mode, b: Mode): boolean {
 
 /** 次のステージ(1→2→3 の順)。最後のステージの次はない。 */
 export function nextStage(stage: StageId): StageId | null {
-  const next = STAGE_IDS[STAGE_IDS.indexOf(stage) + 1];
-  return next ?? null;
+  const at = STAGE_IDS.indexOf(stage);
+  if (at < 0) return null;
+  return STAGE_IDS[at + 1] ?? null;
 }
 
 /** 規定人数に達して終わったステージ。それ以外の終わり方では次へ進めない。 */
