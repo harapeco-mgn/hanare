@@ -1,9 +1,9 @@
 import {
-  GREENHOUSE,
-  PLACE_COUNT,
   createInitialState,
+  stageOf,
   step,
   type Op,
+  type StageId,
   type State,
 } from "@hanare/rules";
 
@@ -13,14 +13,20 @@ import {
  */
 export class Session {
   readonly seed: number;
+  /** ステージ。省くとスコアアタック。 */
+  readonly stage: StageId | undefined;
+  readonly #greenhouse: number;
   #state: State;
   readonly #record: Op[] = [];
   /** 区画ごとに、案内した直後の state.turn。 */
-  readonly #guidedAt: (number | null)[] = Array.from({ length: PLACE_COUNT }, () => null);
+  readonly #guidedAt: (number | null)[];
 
-  constructor(seed: number) {
+  constructor(seed: number, stage?: StageId) {
     this.seed = seed;
-    this.#state = createInitialState(seed);
+    this.stage = stage;
+    this.#greenhouse = stageOf(stage).greenhouse;
+    this.#guidedAt = Array.from({ length: stageOf(stage).placeCount }, () => null);
+    this.#state = createInitialState(seed, stage);
   }
 
   get state(): State {
@@ -32,9 +38,9 @@ export class Session {
     return [...this.#record];
   }
 
-  /** 区画 0〜7、温室 8 へ案内する。使用中・範囲外・終了後は何も変えず false。 */
+  /** 区画 0〜(区画数-1)、温室(区画数と同じ番号)へ案内する。使用中・範囲外・終了後は何も変えず false。 */
   place(slot: number): boolean {
-    if (!Number.isInteger(slot) || slot < 0 || slot > GREENHOUSE) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot > this.#greenhouse) return false;
     if (this.#state.occupancy[slot] !== null) return false;
     if (!this.#apply(slot)) return false;
     this.#guidedAt[slot] = this.#state.turn;

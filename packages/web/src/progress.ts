@@ -1,5 +1,7 @@
 import type { EndReason, Op, State } from "@hanare/rules";
 import { darkness, resultTiming, type ResultTiming } from "./blackout";
+import { ATTACK, layoutOfMode, nextAfterEnd, stageOfMode, type Mode } from "./course";
+import type { Layout } from "./layout";
 import { TURN_LEAD_MS, poseAt, type Pose } from "./effects";
 import { Walkers, figuresAt, type Figure } from "./people";
 import { Session } from "./session";
@@ -21,9 +23,10 @@ export interface TurnReveal {
  * 時計は持たず、経過は外から数字で渡される。種は外から渡される関数で決める。
  */
 export class Game {
-  readonly #newSeed: () => number;
+  readonly #newSeed: (mode: Mode) => number;
   readonly #onEnd: (state: State, record: readonly Op[]) => void;
   #stage: Stage = "title";
+  #mode: Mode = ATTACK;
   #session: Session | null = null;
   #timer = createTimer(0);
   #endedMs = 0;
@@ -38,7 +41,7 @@ export class Game {
   #arriveMs = 0;
 
   constructor(
-    newSeed: () => number,
+    newSeed: (mode: Mode) => number,
     onEnd: (state: State, record: readonly Op[]) => void = () => {},
   ) {
     this.#newSeed = newSeed;
@@ -47,6 +50,21 @@ export class Game {
 
   get stage(): Stage {
     return this.#stage;
+  }
+
+  /** 遊んでいる(最後に始めた)遊び方。 */
+  get mode(): Mode {
+    return this.#mode;
+  }
+
+  /** 遊び方に合う画面の配置。 */
+  get layout(): Layout {
+    return layoutOfMode(this.#mode);
+  }
+
+  /** 終わったあと「次へ」で進める遊び方(クリアしたステージの次)。なければ null。 */
+  get next(): Mode | null {
+    return nextAfterEnd(this.#mode, this.reason);
   }
 
   /** title の間は null。 */
@@ -75,6 +93,7 @@ export class Game {
       this.#walkers.visible(this.#motionMs),
       this.#motionMs,
       reveal.slot === null ? null : { slot: reveal.slot, pose: reveal.pose },
+      this.layout,
     );
   }
 
@@ -119,17 +138,49 @@ export class Game {
       : resultTiming(reason, this.#sinceStart, reducedMotion);
   }
 
-  /** 「はじめる」。title のときだけ有効。 */
-  start(): boolean {
+  /** 「はじめる」(スコアアタック)かステージの選択。title のときだけ有効。 */
+  start(mode: Mode = ATTACK): boolean {
     if (this.#stage !== "title") return false;
-    this.#begin();
+    this.#begin(mode);
     return true;
   }
 
-  /** 「もう一度」。結果が出て少し経った後だけ有効。タイトルを経ずに新しい種で始める。 */
+  /** 「もう一度」。結果が出て少し経った後だけ有効。タイトルを経ずに、同じ遊び方を新しい種で始める。 */
   again(reducedMotion: boolean): boolean {
     if (this.#stage !== "ended" || !this.timing(reducedMotion).againEnabled) return false;
-    this.#begin();
+    this.#begin(this.#mode);
+    return true;
+  }
+
+  /** 「次へ」。規定人数に達して終わり、結果が出て少し経った後だけ有効。次のステージを始める。 */
+  advance(reducedMotion: boolean): boolean {
+    const next = this.next;
+    if (next === null || !this.timing(reducedMotion).againEnabled) return false;
+    this.#begin(next);
+    return true;
+  }
+
+  /**
+   * 遊び方を替えて、新しい種で始める。遊んでいる途中(いまの遊びは捨てる。記録には残らない)か、
+   * 結果が出て少し経った後だけ有効。タイトルでは start を使う。
+   */
+  switchTo(mode: Mode, reducedMotion: boolean): boolean {
+    const playing = this.#stage === "playing";
+    const settled = this.#stage === "ended" && this.timing(reducedMotion).againEnabled;
+    if (!playing && !settled) return false;
+    this.#begin(mode);
+    return true;
+  }
+
+  /** 結果が出て少し経った後に、タイトルへ戻る(ステージを選び直せる)。 */
+  toTitle(reducedMotion: boolean): boolean {
+    if (this.#stage !== "ended" || !this.timing(reducedMotion).againEnabled) return false;
+    this.#session = null;
+    this.#timer = createTimer(0);
+    this.#endedMs = 0;
+    this.#motionMs = 0;
+    this.#walkers.reset();
+    this.#stage = "title";
     return true;
   }
 
@@ -137,13 +188,14 @@ export class Game {
   place(slot: number, reducedMotion = false): boolean {
     if (this.#stage !== "playing" || this.#session === null) return false;
     const done = this.#session.place(slot);
+    const layout = this.layout;
     if (done) {
       this.#lastGuided = slot;
       this.#walkers.sync(
         this.#session.state.occupancy,
         this.#motionMs,
-        reducedMotion ? () => 0 : walkDurationMs,
-        reducedMotion ? () => 0 : exitDurationMs,
+        reducedMotion ? () => 0 : (slot) => walkDurationMs(slot, layout),
+        reducedMotion ? () => 0 : (slot) => exitDurationMs(slot, layout),
       );
     }
     this.#checkEnd();
@@ -154,12 +206,13 @@ export class Game {
   wait(reducedMotion = false): boolean {
     if (this.#stage !== "playing" || this.#session === null) return false;
     const done = this.#session.wait();
+    const layout = this.layout;
     if (done) {
       this.#walkers.sync(
         this.#session.state.occupancy,
         this.#motionMs,
-        walkDurationMs,
-        reducedMotion ? () => 0 : exitDurationMs,
+        (slot) => walkDurationMs(slot, layout),
+        reducedMotion ? () => 0 : (slot) => exitDurationMs(slot, layout),
       );
     }
     this.#checkEnd();
@@ -186,8 +239,9 @@ export class Game {
     this.#checkEnd();
   }
 
-  #begin(): void {
-    this.#session = new Session(this.#newSeed());
+  #begin(mode: Mode): void {
+    this.#mode = mode;
+    this.#session = new Session(this.#newSeed(mode), stageOfMode(mode));
     this.#timer = createTimer(0);
     this.#endedMs = 0;
     this.#motionMs = 0;

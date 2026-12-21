@@ -4,7 +4,7 @@ import { texts } from "./texts";
 
 export interface ResultText {
   readonly heading: string;
-  /** 隣り合いの終わりは本文なし。 */
+  /** 隣り合いの終わりと、規定人数に達した終わりは本文なし。 */
   readonly body: string | null;
   readonly served: string;
   readonly best: string | null;
@@ -13,11 +13,12 @@ export interface ResultText {
 
 export function headingOf(reason: EndReason): string {
   if (reason === "turned") return texts.endTurned;
+  if (reason === "cleared") return texts.endCleared;
   return reason === "timeout" ? texts.endTimeout : texts.endExhausted;
 }
 
 function bodyOf(reason: EndReason): string | null {
-  if (reason === "turned") return null;
+  if (reason === "turned" || reason === "cleared") return null;
   return reason === "timeout" ? texts.bodyTimeout : texts.bodyExhausted;
 }
 

@@ -32,6 +32,7 @@ export function buildFrame(
   return {
     view: buildView(session, game.timeFraction, reveal.pose),
     fx: {
+      layout: game.layout,
       figures: game.figures(),
       bubble: bubbleDots(reveal.sinceTurnMs ?? -1, reducedMotion),
       look: bubbleLook(reveal.sinceTurnMs ?? -1, reducedMotion),

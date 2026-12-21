@@ -128,6 +128,8 @@ export class RankedSource {
     const active = this.#active;
     this.#active = null;
     if (active === null || state.ended === null) return { kind: "skipped" };
+    // ステージ付きの遊びは、ランキングにも API にも載せない(送信の経路にステージを載せないので、ここで止める)。
+    if (state.stage !== undefined) return { kind: "skipped" };
     if (this.#userId() !== active.userId) return { kind: "skipped" };
     const r = await this.#client.request(
       "POST",

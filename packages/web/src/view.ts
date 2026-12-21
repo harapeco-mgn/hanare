@@ -12,8 +12,8 @@ import type { Session } from "./session";
 import { texts } from "./texts";
 
 /** 受付・次の3人を出さない、人のいない花畑(タイトルの背景)。 */
-export function emptySlots(): readonly SlotView[] {
-  return Array.from({ length: PLACE_COUNT }, (_, slot) => ({
+export function emptySlots(placeCount: number = PLACE_COUNT): readonly SlotView[] {
+  return Array.from({ length: placeCount }, (_, slot) => ({
     slot,
     kind: null,
     turned: false,
@@ -73,7 +73,7 @@ export function buildView(session: Session, timeFraction: number, pose: Pose = "
   const ended = state.ended;
   const over = ended !== null;
   const slots: SlotView[] = [];
-  for (let slot = 0; slot < PLACE_COUNT; slot++) {
+  for (let slot = 0; slot < state.occupancy.length; slot++) {
     const o = state.occupancy[slot] ?? null;
     const elapsed = session.elapsedAt(slot);
     slots.push({

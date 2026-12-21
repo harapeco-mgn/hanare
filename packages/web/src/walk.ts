@@ -1,4 +1,4 @@
-import { EXIT_Y, PERSON_DY, SCENE_W, SLOT_ENTER_Y, START_X, WALK_Y, boxOf } from "./layout";
+import { DEFAULT_LAYOUT, PERSON_DY, START_X, boxOf, enterY, type Layout } from "./layout";
 
 /** 歩く速さ(元の絵のドット/秒)。仮値。 */
 export const WALK_SPEED = 120;
@@ -16,17 +16,31 @@ export interface WalkPose {
   readonly frame: 0 | 1;
 }
 
-/** 出発 → 道を横へ → 区画の入口で上へ。距離を返す。 */
-function legs(place: number): { across: number; up: number; endX: number; endY: number } {
-  const box = boxOf(place);
+/**
+ * 出発 → 道を横へ(通り道の位置まで)→ 通り道を上へ → 区画の立ち位置へ横へ。距離を返す。
+ * 1 列の配置では通り道が区画の真下なので、最後の横の距離は 0。
+ */
+function legs(
+  place: number,
+  layout: Layout,
+): { across: number; up: number; side: number; sideDir: 1 | -1; endX: number; endY: number } {
+  const box = boxOf(place, layout);
+  const lane = layout.laneX[place] as number;
   const endY = box.y + PERSON_DY;
-  return { across: box.x - START_X, up: WALK_Y - endY, endX: box.x, endY };
+  return {
+    across: lane - START_X,
+    up: layout.walkY - endY,
+    side: Math.abs(box.x - lane),
+    sideDir: box.x >= lane ? 1 : -1,
+    endX: box.x,
+    endY,
+  };
 }
 
 /** 出発から区画の中の立ち位置に着くまでの時間(ミリ秒)。 */
-export function walkDurationMs(place: number): number {
-  const l = legs(place);
-  return ((l.across + l.up) / WALK_SPEED) * 1000;
+export function walkDurationMs(place: number, layout: Layout = DEFAULT_LAYOUT): number {
+  const l = legs(place, layout);
+  return ((l.across + l.up + l.side) / WALK_SPEED) * 1000;
 }
 
 /** 経過ミリ秒を 0 以上の数にする(負・NaN は 0、無限大はそのまま)。 */
@@ -35,29 +49,66 @@ function clean(elapsedMs: number): number {
 }
 
 /** 出発からの経過で、人の位置を返す。距離に比例して進み、着いたら止まる。 */
-export function walkPosition(place: number, elapsedMs: number): WalkPose {
+export function walkPosition(
+  place: number,
+  elapsedMs: number,
+  layout: Layout = DEFAULT_LAYOUT,
+): WalkPose {
   const t = clean(elapsedMs);
-  const l = legs(place);
-  const total = l.across + l.up;
+  const l = legs(place, layout);
+  const total = l.across + l.up + l.side;
   const dots = Math.min(total, (t / 1000) * WALK_SPEED);
-  const arrived = dots >= total;
-  const x = START_X + Math.min(l.across, dots);
-  const y = WALK_Y - Math.max(0, dots - l.across);
+  // 所要時間との比較も見る(割り算の丸めで、所要時間ちょうどに届かないことがあるため)。
+  const arrived = dots >= total || t >= walkDurationMs(place, layout);
+  const lane = layout.laneX[place] as number;
+  const x =
+    dots <= l.across + l.up
+      ? START_X + Math.min(l.across, dots)
+      : lane + l.sideDir * Math.min(l.side, dots - l.across - l.up);
+  const y = layout.walkY - Math.min(l.up, Math.max(0, dots - l.across));
   const frame = arrived ? 0 : ((Math.floor(t / STEP_MS) % 2) as 0 | 1);
-  return { x, y: arrived ? l.endY : y, arrived, onRoad: !arrived && y > SLOT_ENTER_Y, frame };
+  return {
+    x: arrived ? l.endX : x,
+    y: arrived ? l.endY : y,
+    arrived,
+    onRoad: !arrived && y > enterY(place, layout),
+    frame,
+  };
 }
 
-/** 帰り道: 区画の立ち位置から横に動かず道へ下り、道を右へ歩いて、絵の左端が画面の右端に達するまで。 */
-function exitLegs(place: number): { x: number; startY: number; down: number; right: number } {
-  const box = boxOf(place);
+/**
+ * 帰り道: 区画の立ち位置から通り道まで横へ(1 列では 0)→ 道へ下り → 道を右へ歩いて、絵の左端が画面の右端に達するまで。
+ */
+function exitLegs(
+  place: number,
+  layout: Layout,
+): {
+  x: number;
+  lane: number;
+  startY: number;
+  side: number;
+  sideDir: 1 | -1;
+  down: number;
+  right: number;
+} {
+  const box = boxOf(place, layout);
+  const lane = layout.laneX[place] as number;
   const startY = box.y + PERSON_DY;
-  return { x: box.x, startY, down: EXIT_Y - startY, right: SCENE_W - box.x };
+  return {
+    x: box.x,
+    lane,
+    startY,
+    side: Math.abs(box.x - lane),
+    sideDir: lane >= box.x ? 1 : -1,
+    down: layout.exitY - startY,
+    right: layout.sceneW - lane,
+  };
 }
 
 /** 帰り道の所要時間(ミリ秒)。歩きと同じ速さ。 */
-export function exitDurationMs(place: number): number {
-  const l = exitLegs(place);
-  return ((l.down + l.right) / WALK_SPEED) * 1000;
+export function exitDurationMs(place: number, layout: Layout = DEFAULT_LAYOUT): number {
+  const l = exitLegs(place, layout);
+  return ((l.side + l.down + l.right) / WALK_SPEED) * 1000;
 }
 
 export interface ExitPose {
@@ -74,12 +125,21 @@ export interface ExitPose {
  * 帰り道の開始からの経過で、人の位置を返す。
  * 終わりの判定は所要時間との比較ひとつだけで行い、終わっていなければ x は必ず画面の右端未満にする。
  */
-export function exitPosition(place: number, elapsedMs: number): ExitPose {
+export function exitPosition(
+  place: number,
+  elapsedMs: number,
+  layout: Layout = DEFAULT_LAYOUT,
+): ExitPose {
   const t = clean(elapsedMs);
-  const l = exitLegs(place);
-  if (t >= exitDurationMs(place)) return { x: SCENE_W, y: EXIT_Y, done: true, frame: 0 };
+  const l = exitLegs(place, layout);
+  if (t >= exitDurationMs(place, layout)) {
+    return { x: layout.sceneW, y: layout.exitY, done: true, frame: 0 };
+  }
   const dots = (t / 1000) * WALK_SPEED;
-  const x = Math.min(l.x + Math.max(0, dots - l.down), SCENE_W - 1e-6);
-  const y = Math.min(EXIT_Y, l.startY + Math.min(dots, l.down));
+  const x =
+    dots <= l.side
+      ? l.x + l.sideDir * dots
+      : Math.min(l.lane + Math.max(0, dots - l.side - l.down), layout.sceneW - 1e-6);
+  const y = Math.min(layout.exitY, l.startY + Math.min(Math.max(0, dots - l.side), l.down));
   return { x, y, done: false, frame: (Math.floor(t / STEP_MS) % 2) as 0 | 1 };
 }

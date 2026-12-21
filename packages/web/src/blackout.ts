@@ -11,6 +11,9 @@ export const RESULT_DELAY_MS = 200;
 /** 結果が出てから「もう一度」が押せるまで(ミリ秒)。 */
 export const AGAIN_DELAY_MS = 500;
 
+/** 規定人数に達して終わったとき、暗くせずに結果が出るまで(ミリ秒)。 */
+export const CLEARED_DELAY_MS = 600;
+
 /** 経過ミリ秒を 0 以上の有限の数にする(負・NaN は 0)。 */
 function clean(elapsedMs: number): number {
   return Number.isNaN(elapsedMs) ? 0 : Math.max(0, elapsedMs);
@@ -22,9 +25,10 @@ function holdOf(reason: EndReason): number {
 
 /**
  * 終了からの経過ミリ秒と終了理由から、暗転の濃さ(0〜最終の濃さ)を返す。
- * 動きは濃さの変化だけ。reducedMotion のときは、静止の後に最終の濃さへ即座に切り替える。
+ * 規定人数に達した終わりは暗くしない(0 のまま)。動きは濃さの変化だけ。reducedMotion のときは、静止の後に最終の濃さへ即座に切り替える。
  */
 export function darkness(reason: EndReason, elapsedMs: number, reducedMotion: boolean): number {
+  if (reason === "cleared") return 0;
   const t = clean(elapsedMs) - holdOf(reason);
   if (t <= 0) return 0;
   if (reducedMotion) return MAX_DARKNESS;
@@ -34,6 +38,7 @@ export function darkness(reason: EndReason, elapsedMs: number, reducedMotion: bo
 
 /** 結果が出る経過ミリ秒。 */
 export function resultAppearsAt(reason: EndReason, reducedMotion: boolean): number {
+  if (reason === "cleared") return reducedMotion ? 0 : CLEARED_DELAY_MS;
   return holdOf(reason) + (reducedMotion ? 0 : FADE_MS + RESULT_DELAY_MS);
 }
 
