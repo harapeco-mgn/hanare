@@ -368,7 +368,7 @@ scripts/deploy-api.sh hanare-api
 
 関数名は Terraform の出力 `api_function_name`(既定 `hanare-api`)。**既定値を持たず、引数(または `FUNCTION_NAME`。引数が優先)が必須**で、未指定・不正(`[A-Za-z0-9_-]` 以外、64 文字超、先頭が `-`)なら何も実行せず非0で終わる。実行前に必ず `宛先: <関数名>` を表示する(前に使った `FUNCTION_NAME` が残っていないか、ここで確かめる。確認の入力は求めない)。やることは次の順:
 
-1. `pnpm --filter @hanare/api build`(esbuild。`packages/api/dist/lambda.mjs` の 1 ファイル)。成果物が無い・空なら `aws` を呼ばず非0。
+1. `pnpm --filter @hanare/api build`(`packages/api/build.mjs` が esbuild を呼ぶ。`packages/api/dist/lambda.mjs` の 1 ファイル。ESM の 1 ファイルで依存の `require` が動くよう、先頭に `createRequire` の banner を付けている。`packages/api/src/lambdaBuild.test.ts` が、ビルドした成果物を読み込んで `/api/health` に答えることを確かめる)。成果物が無い・空なら `aws` を呼ばず非0。
 2. 成果物 `lambda.mjs` 自体の SHA-256(16 進)と、デプロイするコミット(`git rev-parse --short HEAD`。取れなければ「不明」、未コミットの変更があれば末尾に `-dirty`)を表示する。`shasum` も `sha256sum` も無ければ SHA-256 の表示だけ省く(失敗にはしない)。build の前に古い `lambda.mjs` を消すので、build が失敗・未生成のときに古い成果物が上がることはない(`--dry-run` では消さない)。
 3. `zip -q -j <一時ディレクトリ>/function.zip packages/api/dist/lambda.mjs`(一時ディレクトリは終了時に消える)。サイズを表示し、40MB を超えたら警告、50MB(zip の直接アップロードの上限)を超えたら `aws` を呼ばず非0。
 4. `aws lambda update-function-code --function-name <名> --zip-file fileb://<zip>`(応答には環境変数が含まれるため、`--query LastUpdateStatus` だけ取る)
