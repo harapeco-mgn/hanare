@@ -1,4 +1,6 @@
-/** 区画は 0〜7、温室は 8。 */
+import type { StageId } from "./stage";
+
+/** スコアアタック(8 区画)の、区画は 0〜7、温室は 8。ステージ制のステージは stage.ts の定義に従う。 */
 export const SLOT_COUNT = 8;
 export const GREENHOUSE = 8;
 export const PLACE_COUNT = 9;
@@ -57,14 +59,16 @@ export interface Occupant {
   readonly delayed?: boolean;
 }
 
-/** 0〜7 が区画、8 が温室。空きは null。 */
+/** 区画の番号順に、最後が温室。空きは null。スコアアタックでは 0〜7 が区画、8 が温室。 */
 export type Occupancy = readonly (Occupant | null)[];
 
 /** 終わりの理由。1つの操作が立てる理由は1つ。 */
 export type Ended =
   | { readonly reason: "turned"; readonly turnedSlot: number }
   | { readonly reason: "timeout" }
-  | { readonly reason: "exhausted" };
+  | { readonly reason: "exhausted" }
+  /** 規定人数のあるステージで、帰った人が規定人数に達した。 */
+  | { readonly reason: "cleared" };
 
 export type EndReason = Ended["reason"];
 
@@ -73,6 +77,8 @@ export const WAIT_LIMIT = 3;
 
 export interface State {
   readonly seed: number;
+  /** ステージ。スコアアタックのときは持たない。 */
+  readonly stage?: StageId;
   /** 進んだ回数。案内と、待たせるの1・2回目で進む。 */
   readonly turn: number;
   readonly occupancy: Occupancy;
